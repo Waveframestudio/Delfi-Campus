@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { BookOpen, Calendar, GraduationCap, LayoutDashboard } from 'lucide-react';
 import {
   INITIAL_BOOKINGS,
@@ -9,11 +10,13 @@ import {
 import StudentView from './components/StudentView';
 import TeacherPanel from './components/TeacherPanel';
 import BookingModal from './components/BookingModal';
+import { isSlotInFuture } from './utils/dateTime';
+import { getSafeExternalUrl } from './utils/url';
 
 const STORAGE_KEYS = {
-  classes: 'speakflow_classes_v1',
-  slots: 'speakflow_slots_v1',
-  bookings: 'speakflow_bookings_v1',
+  classes: 'delfis_campus_classes_v1',
+  slots: 'delfis_campus_slots_v1',
+  bookings: 'delfis_campus_bookings_v1',
 };
 
 function loadState(key, fallback) {
@@ -26,13 +29,16 @@ function loadState(key, fallback) {
 }
 
 export default function App() {
-  const [role, setRole] = useState('student'); // 'student' | 'teacher'
-  const [studentTab, setStudentTab] = useState('catalog'); // 'catalog' | 'my-classes'
   const [classes, setClasses] = useState(() => loadState(STORAGE_KEYS.classes, INITIAL_CLASSES));
   const [slots, setSlots] = useState(() => loadState(STORAGE_KEYS.slots, INITIAL_SLOTS));
   const [bookings, setBookings] = useState(() => loadState(STORAGE_KEYS.bookings, INITIAL_BOOKINGS));
   const [bookingClass, setBookingClass] = useState(null);
   const [toast, setToast] = useState('');
+
+  const toastTimerRef = useRef(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isTeacherRoute = location.pathname.startsWith('/profesor');
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.classes, JSON.stringify(classes));
@@ -46,10 +52,20 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.bookings, JSON.stringify(bookings));
   }, [bookings]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const showToast = (msg) => {
     setToast(msg);
-    window.clearTimeout(window.__speakflowToast);
-    window.__speakflowToast = window.setTimeout(() => setToast(''), 3000);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3000);
   };
 
   const handleConfirmBooking = ({ classItem, slot, studentName, studentEmail, notes }) => {
@@ -66,7 +82,7 @@ export default function App() {
       time: slot.time,
       slotId: slot.id,
       platform: classItem.platform,
-      meetingLink: classItem.defaultLink || '',
+      meetingLink: getSafeExternalUrl(classItem.defaultLink),
       status: 'Confirmada',
       notes,
     };
@@ -76,7 +92,7 @@ export default function App() {
       prev.map((s) => (s.id === slot.id ? { ...s, available: false } : s))
     );
     setBookingClass(null);
-    setStudentTab('my-classes');
+    navigate('/mis-clases');
     showToast('¡Clase reservada! Ya tienes disponible tu enlace en Mis Clases.');
   };
 
@@ -85,7 +101,7 @@ export default function App() {
     setBookings((prev) =>
       prev.map((b) => (b.id === bookingId ? { ...b, status: 'Cancelada' } : b))
     );
-    if (target?.slotId) {
+    if (target?.slotId && isSlotInFuture(target.date, target.time)) {
       setSlots((prev) =>
         prev.map((s) => (s.id === target.slotId ? { ...s, available: true } : s))
       );
@@ -99,18 +115,22 @@ export default function App() {
       prev.map((b) => (b.id === bookingId ? { ...b, status } : b))
     );
     if (target?.slotId) {
+      const canRelease = status === 'Cancelada' && isSlotInFuture(target.date, target.time);
       setSlots((prev) =>
-        prev.map((s) =>
-          s.id === target.slotId ? { ...s, available: status === 'Cancelada' } : s
-        )
+        prev.map((s) => (s.id === target.slotId ? { ...s, available: canRelease } : s))
       );
     }
     showToast(`Estado actualizado a ${status}.`);
   };
 
   const handleUpdateBookingLink = (bookingId, meetingLink) => {
+    const trimmed = meetingLink.trim();
+    if (trimmed && !getSafeExternalUrl(trimmed)) {
+      showToast('Ingresa una URL válida que comience con https:// o http://.');
+      return;
+    }
     setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, meetingLink: meetingLink.trim() } : b))
+      prev.map((b) => (b.id === bookingId ? { ...b, meetingLink: trimmed } : b))
     );
     showToast('Enlace de videollamada actualizado.');
   };
@@ -148,103 +168,109 @@ export default function App() {
     }
   };
 
-  const handleResetDemo = () => {
-    setClasses(INITIAL_CLASSES);
-    setSlots(INITIAL_SLOTS);
-    setBookings(INITIAL_BOOKINGS);
-    showToast('Datos de ejemplo restaurados.');
-  };
+  const activeBookingsCount = bookings.filter((b) => b.status !== 'Cancelada').length;
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="container topbar-inner">
-          <div className="brand">
+          <Link to="/" className="brand">
             <div className="brand-mark">
               <GraduationCap size={19} />
             </div>
-            <span>SpeakFlow</span>
-          </div>
+            <span>Delfi&apos;s Campus</span>
+          </Link>
 
-          {role === 'student' && (
-            <nav className="nav-pills" aria-label="Navegación de alumnos">
-              <button
-                type="button"
-                className={`nav-pill ${studentTab === 'catalog' ? 'active' : ''}`}
-                onClick={() => setStudentTab('catalog')}
-              >
-                <BookOpen size={15} />
-                Clases
-              </button>
-              <button
-                type="button"
-                className={`nav-pill ${studentTab === 'my-classes' ? 'active' : ''}`}
-                onClick={() => setStudentTab('my-classes')}
-              >
-                <Calendar size={15} />
-                Mis Clases ({bookings.filter((b) => b.status !== 'Cancelada').length})
-              </button>
-            </nav>
+          <nav className="nav-pills" aria-label="Navegación principal">
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+            >
+              <BookOpen size={15} />
+              Clases
+            </NavLink>
+            <NavLink
+              to="/mis-clases"
+              className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+            >
+              <Calendar size={15} />
+              Mis Clases ({activeBookingsCount})
+            </NavLink>
+          </nav>
+
+          {isTeacherRoute && (
+            <Link to="/" className="btn btn-secondary btn-sm">
+              Volver al campus
+            </Link>
           )}
-
-          <div className="role-switch">
-            <div className="nav-pills" aria-label="Cambiar vista">
-              <button
-                type="button"
-                className={`nav-pill ${role === 'student' ? 'active' : ''}`}
-                onClick={() => setRole('student')}
-              >
-                Vista Alumno
-              </button>
-              <button
-                type="button"
-                className={`nav-pill ${role === 'teacher' ? 'active' : ''}`}
-                onClick={() => setRole('teacher')}
-              >
-                <LayoutDashboard size={15} />
-                Panel Profesora
-              </button>
-            </div>
-          </div>
         </div>
       </header>
 
       <main className="main">
         <div className="container">
-          {role === 'student' ? (
-            <StudentView
-              activeTab={studentTab}
-              onChangeTab={setStudentTab}
-              classes={classes}
-              slots={slots}
-              bookings={bookings}
-              onOpenBooking={setBookingClass}
-              onCancelBooking={handleCancelBooking}
-              onCopyLink={handleCopyLink}
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <StudentView
+                  mode="catalog"
+                  classes={classes}
+                  slots={slots}
+                  bookings={bookings}
+                  onOpenBooking={setBookingClass}
+                  onCancelBooking={handleCancelBooking}
+                  onCopyLink={handleCopyLink}
+                />
+              }
             />
-          ) : (
-            <TeacherPanel
-              classes={classes}
-              slots={slots}
-              bookings={bookings}
-              onAddClass={handleAddClass}
-              onDeleteClass={handleDeleteClass}
-              onAddSlot={handleAddSlot}
-              onDeleteSlot={handleDeleteSlot}
-              onUpdateBookingLink={handleUpdateBookingLink}
-              onUpdateBookingStatus={handleUpdateBookingStatus}
-              onResetDemo={handleResetDemo}
+            <Route
+              path="/mis-clases"
+              element={
+                <StudentView
+                  mode="my-classes"
+                  classes={classes}
+                  slots={slots}
+                  bookings={bookings}
+                  onOpenBooking={setBookingClass}
+                  onCancelBooking={handleCancelBooking}
+                  onCopyLink={handleCopyLink}
+                />
+              }
             />
-          )}
+            <Route
+              path="/profesor"
+              element={
+                <TeacherPanel
+                  classes={classes}
+                  slots={slots}
+                  bookings={bookings}
+                  onAddClass={handleAddClass}
+                  onDeleteClass={handleDeleteClass}
+                  onAddSlot={handleAddSlot}
+                  onDeleteSlot={handleDeleteSlot}
+                  onUpdateBookingLink={handleUpdateBookingLink}
+                  onUpdateBookingStatus={handleUpdateBookingStatus}
+                />
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </div>
       </main>
 
       <footer className="footer">
         <div className="container footer-inner">
           <span>
-            SpeakFlow · Clases de inglés online con {TEACHER_PROFILE.name}
+            Delfi&apos;s Campus · Clases de inglés online con {TEACHER_PROFILE.name}
           </span>
-          <span>Datos guardados localmente en el navegador (listo para conectar a Supabase/Firebase)</span>
+          <Link
+            to="/profesor"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ink-muted)' }}
+          >
+            <LayoutDashboard size={14} />
+            Acceso profesora
+          </Link>
         </div>
       </footer>
 
@@ -257,7 +283,11 @@ export default function App() {
         />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

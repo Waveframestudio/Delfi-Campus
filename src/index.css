@@ -211,6 +211,24 @@ a {
   background: var(--danger-soft);
 }
 
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.btn-danger:hover {
+  filter: brightness(0.92);
+}
+
+.btn:focus-visible,
+.nav-pill:focus-visible,
+.filter-chip:focus-visible,
+.slot-btn:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .btn-sm {
   padding: 6px 11px;
   font-size: 0.8125rem;
@@ -674,5 +692,14 @@ a {
   .hero {
     grid-template-columns: 1fr;
     padding: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

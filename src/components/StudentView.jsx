@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Calendar,
   Clock,
@@ -11,20 +12,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TEACHER_PROFILE } from '../data/initialData';
-
-function formatDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString('es-ES', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  });
-}
+import { formatLocalDate, isSlotInFuture } from '../utils/dateTime';
+import { getSafeExternalUrl } from '../utils/url';
+import ConfirmModal from './ConfirmModal';
 
 export default function StudentView({
-  activeTab,
-  onChangeTab,
+  mode = 'catalog',
   classes,
   slots,
   bookings,
@@ -33,6 +26,8 @@ export default function StudentView({
   onCopyLink,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('Todas');
+  const [confirmCancelId, setConfirmCancelId] = useState(null);
+
   const categories = ['Todas', ...Array.from(new Set(classes.map((c) => c.category)))];
 
   const filteredClasses =
@@ -40,10 +35,14 @@ export default function StudentView({
       ? classes
       : classes.filter((c) => c.category === selectedCategory);
 
-  const availableSlotsCount = slots.filter((s) => s.available).length;
+  const availableSlotsCount = slots.filter(
+    (s) => s.available && isSlotInFuture(s.date, s.time)
+  ).length;
   const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
 
-  if (activeTab === 'my-classes') {
+  const bookingToCancel = bookings.find((b) => b.id === confirmCancelId);
+
+  if (mode === 'my-classes') {
     return (
       <section>
         <div className="section-head">
@@ -53,10 +52,10 @@ export default function StudentView({
               Accede directamente a tus videollamadas por Zoom o Google Meet desde aquí.
             </p>
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => onChangeTab('catalog')}>
+          <Link to="/" className="btn btn-primary">
             <Calendar size={16} />
             Reservar nueva clase
-          </button>
+          </Link>
         </div>
 
         {bookings.length === 0 ? (
@@ -64,14 +63,16 @@ export default function StudentView({
             <Calendar size={28} />
             <strong>Todavía no tienes clases reservadas</strong>
             <span>Explora el catálogo y elige el horario que mejor te quede.</span>
-            <button type="button" className="btn btn-primary" onClick={() => onChangeTab('catalog')}>
+            <Link to="/" className="btn btn-primary">
               Ver clases disponibles
-            </button>
+            </Link>
           </div>
         ) : (
           <div className="stack">
             {bookings.map((booking) => {
               const isCancelled = booking.status === 'Cancelada';
+              const safeMeetingUrl = getSafeExternalUrl(booking.meetingLink);
+
               return (
                 <article key={booking.id} className="booking-card">
                   <div className="booking-info">
@@ -95,7 +96,7 @@ export default function StudentView({
 
                     <div className="teacher-meta">
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
-                        <Calendar size={14} /> {formatDate(booking.date)}
+                        <Calendar size={14} /> {formatLocalDate(booking.date, 'long')}
                       </span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         <Clock size={14} /> {booking.time} hs ({booking.duration} min)
@@ -111,12 +112,12 @@ export default function StudentView({
                   </div>
 
                   <div className="booking-actions">
-                    {!isCancelled && booking.meetingLink && (
+                    {!isCancelled && safeMeetingUrl && (
                       <>
                         <a
-                          href={booking.meetingLink}
+                          href={safeMeetingUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="btn btn-success btn-sm"
                         >
                           <Video size={15} />
@@ -126,7 +127,7 @@ export default function StudentView({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => onCopyLink(booking.meetingLink)}
+                          onClick={() => onCopyLink(safeMeetingUrl)}
                         >
                           <Copy size={14} />
                           Copiar enlace
@@ -137,7 +138,7 @@ export default function StudentView({
                       <button
                         type="button"
                         className="btn btn-danger-ghost btn-sm"
-                        onClick={() => onCancelBooking(booking.id)}
+                        onClick={() => setConfirmCancelId(booking.id)}
                       >
                         <XCircle size={15} />
                         Cancelar
@@ -149,6 +150,24 @@ export default function StudentView({
             })}
           </div>
         )}
+
+        <ConfirmModal
+          open={Boolean(confirmCancelId)}
+          title="¿Cancelar esta reserva?"
+          description={
+            bookingToCancel
+              ? `Se cancelará tu clase "${bookingToCancel.classTitle}" del ${formatLocalDate(bookingToCancel.date, 'short')} a las ${bookingToCancel.time} hs y se liberará el horario.`
+              : ''
+          }
+          confirmLabel="Sí, cancelar clase"
+          onCancel={() => setConfirmCancelId(null)}
+          onConfirm={() => {
+            if (confirmCancelId) {
+              onCancelBooking(confirmCancelId);
+              setConfirmCancelId(null);
+            }
+          }}
+        />
       </section>
     );
   }
@@ -170,9 +189,9 @@ export default function StudentView({
             <a href="#catalogo" className="btn btn-primary">
               Explorar clases
             </a>
-            <button type="button" className="btn btn-secondary" onClick={() => onChangeTab('my-classes')}>
+            <Link to="/mis-clases" className="btn btn-secondary">
               Mis clases ({activeBookings.length})
-            </button>
+            </Link>
           </div>
         </div>
 

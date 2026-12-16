@@ -1,6 +1,15 @@
+function offsetDate(daysFromToday) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromToday);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 export const TEACHER_PROFILE = {
-  name: 'Camila Fernández',
-  initials: 'CF',
+  name: 'Delfina',
+  initials: 'DC',
   headline: 'Profesora de Inglés certificada (TEFL)',
   bio: 'Clases dinámicas y 100% enfocadas en que hables con confianza desde la primera sesión. Enfoque práctico para viajes, trabajo y exámenes.',
   experience: '+6 años de experiencia',
@@ -16,6 +25,7 @@ export const INITIAL_CLASSES = [
     duration: 50,
     price: 15,
     modality: '1:1 Online',
+    capacity: 1,
     platform: 'Google Meet',
     defaultLink: 'https://meet.google.com/abc-defg-hij',
     description:
@@ -29,6 +39,7 @@ export const INITIAL_CLASSES = [
     duration: 60,
     price: 18,
     modality: '1:1 Online',
+    capacity: 1,
     platform: 'Zoom',
     defaultLink: 'https://zoom.us/j/98765432100',
     description:
@@ -42,6 +53,7 @@ export const INITIAL_CLASSES = [
     duration: 60,
     price: 24,
     modality: '1:1 Online',
+    capacity: 1,
     platform: 'Google Meet',
     defaultLink: 'https://meet.google.com/biz-work-eng',
     description:
@@ -55,6 +67,7 @@ export const INITIAL_CLASSES = [
     duration: 60,
     price: 10,
     modality: 'Grupal Online',
+    capacity: 4,
     platform: 'Zoom',
     defaultLink: 'https://zoom.us/j/12345678901',
     description:
@@ -63,12 +76,12 @@ export const INITIAL_CLASSES = [
 ];
 
 export const INITIAL_SLOTS = [
-  { id: 'slot-1', date: '2026-12-18', time: '10:00', available: true },
-  { id: 'slot-2', date: '2026-12-18', time: '16:00', available: true },
-  { id: 'slot-3', date: '2026-12-19', time: '11:00', available: true },
-  { id: 'slot-4', date: '2026-12-19', time: '18:30', available: true },
-  { id: 'slot-5', date: '2026-12-21', time: '09:30', available: true },
-  { id: 'slot-6', date: '2026-12-21', time: '17:00', available: false },
+  { id: 'slot-1', date: offsetDate(1), time: '10:00', available: true },
+  { id: 'slot-2', date: offsetDate(1), time: '16:00', available: true },
+  { id: 'slot-3', date: offsetDate(2), time: '11:00', available: true },
+  { id: 'slot-4', date: offsetDate(2), time: '18:30', available: true },
+  { id: 'slot-5', date: offsetDate(4), time: '09:30', available: true },
+  { id: 'slot-6', date: offsetDate(4), time: '17:00', available: false },
 ];
 
 export const INITIAL_BOOKINGS = [
@@ -81,7 +94,7 @@ export const INITIAL_BOOKINGS = [
     duration: 50,
     studentName: 'Lucía Morales',
     studentEmail: 'lucia@ejemplo.com',
-    date: '2026-12-21',
+    date: offsetDate(4),
     time: '17:00',
     slotId: 'slot-6',
     platform: 'Google Meet',

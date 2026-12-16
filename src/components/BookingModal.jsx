@@ -1,22 +1,29 @@
-import { useState } from 'react';
-import { Calendar, Clock, Video, X, CheckCircle2 } from 'lucide-react';
-
-function formatDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString('es-ES', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-}
+import { useEffect, useState } from 'react';
+import { Calendar, CheckCircle2, Clock, Globe, Video, X } from 'lucide-react';
+import { formatLocalDate, getUserTimeZone, isSlotInFuture } from '../utils/dateTime';
 
 export default function BookingModal({ classItem, slots, onClose, onConfirm }) {
-  const availableSlots = slots.filter((s) => s.available);
+  const availableSlots = slots.filter((s) => s.available && isSlotInFuture(s.date, s.time));
   const [selectedSlotId, setSelectedSlotId] = useState(availableSlots[0]?.id || '');
   const [studentName, setStudentName] = useState('');
   const [studentEmail, setStudentEmail] = useState('');
   const [notes, setNotes] = useState('');
+  const timeZone = getUserTimeZone();
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -35,27 +42,45 @@ export default function BookingModal({ classItem, slots, onClose, onConfirm }) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-head">
           <div>
             <span className="badge badge-indigo">{classItem.level}</span>
-            <h2 style={{ marginTop: 8 }}>{classItem.title}</h2>
+            <h2 id="booking-modal-title" style={{ marginTop: 8 }}>
+              {classItem.title}
+            </h2>
             <p className="section-sub">
               {classItem.duration} min · {classItem.modality} · {classItem.platform} · ${classItem.price} USD
             </p>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label="Cerrar">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onClose}
+            aria-label="Cerrar"
+          >
             <X size={16} />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="stack">
           <div className="field">
-            <label>1. Elige un horario disponible</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <label>1. Elige un horario disponible</label>
+              <span style={{ fontSize: '0.76rem', color: 'var(--ink-subtle)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Globe size={12} /> {timeZone}
+              </span>
+            </div>
             {availableSlots.length === 0 ? (
               <div className="empty-state" style={{ padding: 20 }}>
                 <Calendar size={22} />
-                <span>No hay horarios disponibles en este momento. Agrega nuevos desde el Panel Profesora.</span>
+                <span>No hay horarios disponibles en este momento. Vuelve pronto o consulta por nuevos turnos.</span>
               </div>
             ) : (
               <div className="slots-grid">
@@ -66,7 +91,9 @@ export default function BookingModal({ classItem, slots, onClose, onConfirm }) {
                     className={`slot-btn ${selectedSlotId === slot.id ? 'selected' : ''}`}
                     onClick={() => setSelectedSlotId(slot.id)}
                   >
-                    <strong style={{ textTransform: 'capitalize' }}>{formatDate(slot.date)}</strong>
+                    <strong style={{ textTransform: 'capitalize' }}>
+                      {formatLocalDate(slot.date, 'short')}
+                    </strong>
                     <span style={{ fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Clock size={13} /> {slot.time} hs
                     </span>

@@ -6,20 +6,12 @@ import {
   ExternalLink,
   Link2,
   Plus,
-  RotateCcw,
   Trash2,
   Video,
 } from 'lucide-react';
-
-function formatDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString('es-ES', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-}
+import { formatLocalDate, getTomorrowDateString } from '../utils/dateTime';
+import { getSafeExternalUrl } from '../utils/url';
+import ConfirmModal from './ConfirmModal';
 
 export default function TeacherPanel({
   classes,
@@ -31,12 +23,11 @@ export default function TeacherPanel({
   onDeleteSlot,
   onUpdateBookingLink,
   onUpdateBookingStatus,
-  onResetDemo,
 }) {
   const [section, setSection] = useState('bookings');
 
   // New slot form
-  const [slotDate, setSlotDate] = useState('2026-12-22');
+  const [slotDate, setSlotDate] = useState(getTomorrowDateString);
   const [slotTime, setSlotTime] = useState('15:00');
 
   // New class form
@@ -47,6 +38,7 @@ export default function TeacherPanel({
     duration: 50,
     price: 18,
     modality: '1:1 Online',
+    capacity: 1,
     platform: 'Google Meet',
     defaultLink: 'https://meet.google.com/',
     description: '',
@@ -55,9 +47,16 @@ export default function TeacherPanel({
   // Inline link edits per booking
   const [linkDrafts, setLinkDrafts] = useState({});
 
+  // Confirm dialogs
+  const [confirmDeleteClassId, setConfirmDeleteClassId] = useState(null);
+  const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
+
   const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
   const availableSlots = slots.filter((s) => s.available);
   const estimatedRevenue = activeBookings.reduce((sum, b) => sum + Number(b.price || 0), 0);
+
+  const classToDelete = classes.find((c) => c.id === confirmDeleteClassId);
+  const bookingToCancel = bookings.find((b) => b.id === confirmCancelBookingId);
 
   const handleCreateSlot = (e) => {
     e.preventDefault();
@@ -76,6 +75,8 @@ export default function TeacherPanel({
         'Clase personalizada en vivo con práctica guiada y material de apoyo.',
       duration: Number(newClass.duration) || 50,
       price: Number(newClass.price) || 15,
+      capacity: newClass.modality === 'Grupal Online' ? 4 : 1,
+      defaultLink: getSafeExternalUrl(newClass.defaultLink),
     });
     setNewClass({
       title: '',
@@ -84,6 +85,7 @@ export default function TeacherPanel({
       duration: 50,
       price: 18,
       modality: '1:1 Online',
+      capacity: 1,
       platform: 'Google Meet',
       defaultLink: 'https://meet.google.com/',
       description: '',
@@ -99,10 +101,6 @@ export default function TeacherPanel({
             Administra tus reservas, enlaces de Zoom/Google Meet, horarios y catálogo de clases.
           </p>
         </div>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onResetDemo}>
-          <RotateCcw size={14} />
-          Restaurar datos demo
-        </button>
       </div>
 
       <div className="grid-4">
@@ -159,6 +157,8 @@ export default function TeacherPanel({
           ) : (
             bookings.map((booking) => {
               const draft = linkDrafts[booking.id] ?? booking.meetingLink ?? '';
+              const safeMeetingUrl = getSafeExternalUrl(booking.meetingLink);
+
               return (
                 <article key={booking.id} className="card">
                   <div className="booking-card" style={{ padding: 0, border: 'none' }}>
@@ -183,7 +183,7 @@ export default function TeacherPanel({
                         <strong>{booking.studentName}</strong>
                         <span>({booking.studentEmail})</span>
                         <span style={{ textTransform: 'capitalize' }}>
-                          {formatDate(booking.date)} · {booking.time} hs
+                          {formatLocalDate(booking.date, 'short')} · {booking.time} hs
                         </span>
                       </div>
                       {booking.notes && (
@@ -207,7 +207,7 @@ export default function TeacherPanel({
                         <button
                           type="button"
                           className="btn btn-danger-ghost btn-sm"
-                          onClick={() => onUpdateBookingStatus(booking.id, 'Cancelada')}
+                          onClick={() => setConfirmCancelBookingId(booking.id)}
                         >
                           Cancelar
                         </button>
@@ -243,11 +243,11 @@ export default function TeacherPanel({
                     >
                       Guardar enlace
                     </button>
-                    {booking.meetingLink && (
+                    {safeMeetingUrl && (
                       <a
-                        href={booking.meetingLink}
+                        href={safeMeetingUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="btn btn-secondary btn-sm"
                       >
                         <Video size={14} /> Abrir <ExternalLink size={12} />
@@ -323,7 +323,7 @@ export default function TeacherPanel({
                     </button>
                   )}
                 </div>
-                <strong style={{ textTransform: 'capitalize' }}>{formatDate(slot.date)}</strong>
+                <strong style={{ textTransform: 'capitalize' }}>{formatLocalDate(slot.date, 'short')}</strong>
                 <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <Clock size={13} /> {slot.time} hs
                 </span>
@@ -368,6 +368,17 @@ export default function TeacherPanel({
                   <option value="General">General</option>
                   <option value="Business">Business</option>
                   <option value="Exámenes">Exámenes</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Modalidad</label>
+                <select
+                  className="select"
+                  value={newClass.modality}
+                  onChange={(e) => setNewClass({ ...newClass, modality: e.target.value })}
+                >
+                  <option value="1:1 Online">1:1 Online</option>
+                  <option value="Grupal Online">Grupal Online</option>
                 </select>
               </div>
               <div className="field">
@@ -441,7 +452,7 @@ export default function TeacherPanel({
                   <button
                     type="button"
                     className="btn btn-danger-ghost btn-sm"
-                    onClick={() => onDeleteClass(item.id)}
+                    onClick={() => setConfirmDeleteClassId(item.id)}
                   >
                     <Trash2 size={14} /> Eliminar
                   </button>
@@ -458,6 +469,42 @@ export default function TeacherPanel({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteClassId)}
+        title="¿Eliminar esta clase del catálogo?"
+        description={
+          classToDelete
+            ? `Se eliminará "${classToDelete.title}" del catálogo público. Las reservas existentes conservarán su historial.`
+            : ''
+        }
+        confirmLabel="Sí, eliminar"
+        onCancel={() => setConfirmDeleteClassId(null)}
+        onConfirm={() => {
+          if (confirmDeleteClassId) {
+            onDeleteClass(confirmDeleteClassId);
+            setConfirmDeleteClassId(null);
+          }
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmCancelBookingId)}
+        title="¿Cancelar la reserva del alumno?"
+        description={
+          bookingToCancel
+            ? `Se cancelará la clase "${bookingToCancel.classTitle}" de ${bookingToCancel.studentName} y el horario volverá a quedar disponible.`
+            : ''
+        }
+        confirmLabel="Sí, cancelar reserva"
+        onCancel={() => setConfirmCancelBookingId(null)}
+        onConfirm={() => {
+          if (confirmCancelBookingId) {
+            onUpdateBookingStatus(confirmCancelBookingId, 'Cancelada');
+            setConfirmCancelBookingId(null);
+          }
+        }}
+      />
     </section>
   );
 }
