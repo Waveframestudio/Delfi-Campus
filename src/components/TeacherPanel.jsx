@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import {
   Calendar,
+  CalendarOff,
   Check,
   Clock,
   ExternalLink,
   Link2,
   Plus,
+  RefreshCw,
+  Save,
   Trash2,
   Video,
 } from 'lucide-react';
@@ -14,28 +17,51 @@ import {
   formatIsoDate,
   formatIsoTime,
   getTomorrowDateString,
-  localDateTimeToIso,
 } from '../utils/dateTime';
+import { DAY_NAMES_ES } from '../utils/scheduleEngine';
 import { getSafeExternalUrl } from '../utils/url';
 import ConfirmModal from './ConfirmModal';
 
 export default function TeacherPanel({
   classes,
-  slots,
+  rules,
+  exceptions,
+  settings,
   bookings,
   onAddClass,
   onDeleteClass,
-  onAddSlot,
-  onDeleteSlot,
+  onAddRule,
+  onToggleRule,
+  onDeleteRule,
+  onAddException,
+  onDeleteException,
+  onUpdateSettings,
+  onOpenReschedule,
   onUpdateBookingLink,
   onUpdateBookingStatus,
 }) {
   const [section, setSection] = useState('bookings');
 
-  // New slot form
-  const [slotDate, setSlotDate] = useState(getTomorrowDateString);
-  const [slotTime, setSlotTime] = useState('15:00');
-  const [slotCapacity, setSlotCapacity] = useState(1);
+  // Weekly rule form
+  const [ruleDay, setRuleDay] = useState(1);
+  const [ruleStart, setRuleStart] = useState('09:00');
+  const [ruleEnd, setRuleEnd] = useState('13:00');
+
+  // Exception / block form
+  const [exDate, setExDate] = useState(getTomorrowDateString);
+  const [exFullDay, setExFullDay] = useState(true);
+  const [exStart, setExStart] = useState('14:00');
+  const [exEnd, setExEnd] = useState('18:00');
+  const [exReason, setExReason] = useState('');
+
+  // Settings form
+  const [settingsDraft, setSettingsDraft] = useState({
+    timezone: settings?.timezone || 'America/Argentina/Buenos_Aires',
+    min_booking_notice_hours: settings?.min_booking_notice_hours ?? 2,
+    min_cancel_notice_hours: settings?.min_cancel_notice_hours ?? 24,
+    booking_horizon_days: settings?.booking_horizon_days ?? 21,
+    slot_interval_min: settings?.slot_interval_min ?? 60,
+  });
 
   // New class form
   const [newClass, setNewClass] = useState({
@@ -57,9 +83,7 @@ export default function TeacherPanel({
   const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
 
   const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
-  const availableSlots = slots.filter(
-    (s) => !s.is_blocked && s.booked_count < s.capacity
-  );
+  const activeRules = rules.filter((r) => r.is_active);
   const estimatedUsd = activeBookings
     .filter((b) => b.currency === 'USD')
     .reduce((sum, b) => sum + Number(b.price_amount || 0), 0);
@@ -67,12 +91,36 @@ export default function TeacherPanel({
   const classToDelete = classes.find((c) => c.id === confirmDeleteClassId);
   const bookingToCancel = bookings.find((b) => b.id === confirmCancelBookingId);
 
-  const handleCreateSlot = async (e) => {
+  const handleCreateRule = async (e) => {
     e.preventDefault();
-    if (!slotDate || !slotTime) return;
-    await onAddSlot({
-      start_at: localDateTimeToIso(slotDate, slotTime),
-      capacity: Number(slotCapacity) || 1,
+    if (!ruleStart || !ruleEnd || ruleEnd <= ruleStart) return;
+    await onAddRule({
+      day_of_week: Number(ruleDay),
+      start_time: ruleStart,
+      end_time: ruleEnd,
+    });
+  };
+
+  const handleCreateException = async (e) => {
+    e.preventDefault();
+    if (!exDate) return;
+    await onAddException({
+      exception_date: exDate,
+      start_time: exFullDay ? null : exStart,
+      end_time: exFullDay ? null : exEnd,
+      reason: exReason.trim(),
+    });
+    setExReason('');
+  };
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    await onUpdateSettings({
+      timezone: settingsDraft.timezone,
+      min_booking_notice_hours: Number(settingsDraft.min_booking_notice_hours),
+      min_cancel_notice_hours: Number(settingsDraft.min_cancel_notice_hours),
+      booking_horizon_days: Number(settingsDraft.booking_horizon_days),
+      slot_interval_min: Number(settingsDraft.slot_interval_min),
     });
   };
 
@@ -115,7 +163,7 @@ export default function TeacherPanel({
         <div>
           <h2>Panel de Profesora</h2>
           <p className="section-sub">
-            Administra tus reservas, enlaces de Zoom/Google Meet, horarios y catálogo de clases.
+            Administra tus reservas, agenda semanal recurrente, bloqueos y catálogo de clases.
           </p>
         </div>
       </div>
@@ -126,8 +174,8 @@ export default function TeacherPanel({
           <span className="stat-value">{activeBookings.length}</span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Horarios libres</span>
-          <span className="stat-value">{availableSlots.length}</span>
+          <span className="stat-label">Bloques semanales activos</span>
+          <span className="stat-value">{activeRules.length}</span>
         </div>
         <div className="stat-card">
           <span className="stat-label">Clases en catálogo</span>
@@ -149,10 +197,10 @@ export default function TeacherPanel({
         </button>
         <button
           type="button"
-          className={`filter-chip ${section === 'slots' ? 'active' : ''}`}
-          onClick={() => setSection('slots')}
+          className={`filter-chip ${section === 'schedule' ? 'active' : ''}`}
+          onClick={() => setSection('schedule')}
         >
-          Disponibilidad ({slots.length})
+          Agenda y bloqueos ({rules.length})
         </button>
         <button
           type="button"
@@ -216,13 +264,22 @@ export default function TeacherPanel({
 
                     <div className="booking-actions">
                       {booking.status !== 'Completada' && booking.status !== 'Cancelada' && (
-                        <button
-                          type="button"
-                          className="btn btn-success btn-sm"
-                          onClick={() => onUpdateBookingStatus(booking.id, 'Completada')}
-                        >
-                          <Check size={14} /> Marcar completada
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onOpenReschedule(booking)}
+                          >
+                            <RefreshCw size={14} /> Reprogramar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            onClick={() => onUpdateBookingStatus(booking.id, 'Completada')}
+                          >
+                            <Check size={14} /> Completada
+                          </button>
+                        </>
                       )}
                       {booking.status !== 'Cancelada' && (
                         <button
@@ -246,7 +303,7 @@ export default function TeacherPanel({
                       borderTop: '1px solid var(--border)',
                     }}
                   >
-                    <Link2 size={15} color="var(--primary)" />
+                    <Link2 size={15} color="var(--primary-ink)" />
                     <input
                       className="input"
                       style={{ flex: 1, minWidth: 220 }}
@@ -282,92 +339,255 @@ export default function TeacherPanel({
         </div>
       )}
 
-      {section === 'slots' && (
+      {section === 'schedule' && (
         <div className="stack">
-          <form onSubmit={handleCreateSlot} className="card">
-            <h3 style={{ fontSize: '1rem' }}>Agregar horario disponible</h3>
+          <form onSubmit={handleCreateRule} className="card">
+            <h3 style={{ fontSize: '1rem' }}>Horarios semanales recurrentes</h3>
+            <p className="section-sub">
+              Define en qué días y franjas horarias das clases cada semana. El sistema calcula los turnos libres automáticamente.
+            </p>
             <div className="form-grid" style={{ alignItems: 'end' }}>
               <div className="field">
-                <label htmlFor="slot-date">Fecha</label>
-                <input
-                  id="slot-date"
-                  className="input"
-                  type="date"
-                  value={slotDate}
-                  onChange={(e) => setSlotDate(e.target.value)}
-                  required
-                />
+                <label htmlFor="rule-day">Día de la semana</label>
+                <select
+                  id="rule-day"
+                  className="select"
+                  value={ruleDay}
+                  onChange={(e) => setRuleDay(e.target.value)}
+                >
+                  {DAY_NAMES_ES.map((name, idx) => (
+                    <option key={name} value={idx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="field">
-                <label htmlFor="slot-time">Hora</label>
+                <label htmlFor="rule-start">Desde</label>
                 <input
-                  id="slot-time"
+                  id="rule-start"
                   className="input"
                   type="time"
-                  value={slotTime}
-                  onChange={(e) => setSlotTime(e.target.value)}
+                  value={ruleStart}
+                  onChange={(e) => setRuleStart(e.target.value)}
                   required
                 />
               </div>
               <div className="field">
-                <label htmlFor="slot-cap">Cupo máx.</label>
+                <label htmlFor="rule-end">Hasta</label>
                 <input
-                  id="slot-cap"
+                  id="rule-end"
                   className="input"
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={slotCapacity}
-                  onChange={(e) => setSlotCapacity(e.target.value)}
+                  type="time"
+                  value={ruleEnd}
+                  onChange={(e) => setRuleEnd(e.target.value)}
+                  required
                 />
               </div>
               <div>
                 <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-                  <Plus size={16} /> Agregar horario
+                  <Plus size={16} /> Agregar franja
                 </button>
               </div>
             </div>
-          </form>
 
-          <div className="slots-grid">
-            {slots.map((slot) => {
-              const isFull = slot.booked_count >= slot.capacity;
-              return (
+            <div className="slots-grid">
+              {rules.map((rule) => (
                 <div
-                  key={slot.id}
+                  key={rule.id}
                   className="card"
                   style={{
-                    padding: 14,
-                    gap: 8,
-                    opacity: !isFull && !slot.is_blocked ? 1 : 0.65,
+                    padding: 12,
+                    gap: 6,
+                    opacity: rule.is_active ? 1 : 0.6,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className={`badge ${!isFull ? 'badge-green' : 'badge-neutral'}`}>
-                      {isFull ? 'Completo' : `${slot.booked_count}/${slot.capacity} cupos`}
-                    </span>
-                    {slot.booked_count === 0 && (
+                    <strong>{DAY_NAMES_ES[rule.day_of_week]}</strong>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '3px 8px', fontSize: '0.75rem' }}
+                        onClick={() => onToggleRule(rule.id, !rule.is_active)}
+                      >
+                        {rule.is_active ? 'Pausar' : 'Activar'}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-danger-ghost btn-sm"
                         style={{ padding: 4 }}
-                        onClick={() => onDeleteSlot(slot.id)}
-                        aria-label="Eliminar horario"
+                        onClick={() => onDeleteRule(rule.id)}
+                        aria-label="Eliminar franja"
                       >
                         <Trash2 size={14} />
                       </button>
-                    )}
+                    </div>
                   </div>
-                  <strong style={{ textTransform: 'capitalize' }}>
-                    {formatIsoDate(slot.start_at, 'short')}
-                  </strong>
                   <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Clock size={13} /> {formatIsoTime(slot.start_at)} hs
+                    <Clock size={13} /> {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)} hs
                   </span>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          </form>
+
+          <form onSubmit={handleCreateException} className="card">
+            <h3 style={{ fontSize: '1rem' }}>Bloqueos puntuales (feriados, vacaciones, ausencias)</h3>
+            <div className="form-grid" style={{ alignItems: 'end' }}>
+              <div className="field">
+                <label htmlFor="ex-date">Fecha</label>
+                <input
+                  id="ex-date"
+                  className="input"
+                  type="date"
+                  value={exDate}
+                  onChange={(e) => setExDate(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="ex-type">Tipo de bloqueo</label>
+                <select
+                  id="ex-type"
+                  className="select"
+                  value={exFullDay ? 'full' : 'partial'}
+                  onChange={(e) => setExFullDay(e.target.value === 'full')}
+                >
+                  <option value="full">Día completo</option>
+                  <option value="partial">Franja horaria</option>
+                </select>
+              </div>
+              {!exFullDay && (
+                <>
+                  <div className="field">
+                    <label htmlFor="ex-start">Desde</label>
+                    <input
+                      id="ex-start"
+                      className="input"
+                      type="time"
+                      value={exStart}
+                      onChange={(e) => setExStart(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="ex-end">Hasta</label>
+                    <input
+                      id="ex-end"
+                      className="input"
+                      type="time"
+                      value={exEnd}
+                      onChange={(e) => setExEnd(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+              <div className="field">
+                <label htmlFor="ex-reason">Motivo (opcional)</label>
+                <input
+                  id="ex-reason"
+                  className="input"
+                  placeholder="Ej. Feriado"
+                  value={exReason}
+                  onChange={(e) => setExReason(e.target.value)}
+                />
+              </div>
+              <div>
+                <button type="submit" className="btn btn-secondary" style={{ width: '100%' }}>
+                  <CalendarOff size={15} /> Bloquear fecha
+                </button>
+              </div>
+            </div>
+
+            {exceptions.length > 0 && (
+              <div className="slots-grid">
+                {exceptions.map((ex) => (
+                  <div key={ex.id} className="card" style={{ padding: 12, gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>{ex.exception_date}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        style={{ padding: 4 }}
+                        onClick={() => onDeleteException(ex.id)}
+                        aria-label="Eliminar bloqueo"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                      {ex.start_time && ex.end_time
+                        ? `${ex.start_time.slice(0, 5)} – ${ex.end_time.slice(0, 5)} hs`
+                        : 'Día completo'}
+                      {ex.reason ? ` · ${ex.reason}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+
+          <form onSubmit={handleSaveSettings} className="card">
+            <h3 style={{ fontSize: '1rem' }}>Reglas de reserva y zona horaria base</h3>
+            <div className="form-grid" style={{ alignItems: 'end' }}>
+              <div className="field">
+                <label htmlFor="set-tz">Zona horaria de la profesora</label>
+                <input
+                  id="set-tz"
+                  className="input"
+                  value={settingsDraft.timezone}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, timezone: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="set-book">Anticipación mín. reserva (hs)</label>
+                <input
+                  id="set-book"
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={168}
+                  value={settingsDraft.min_booking_notice_hours}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, min_booking_notice_hours: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="set-cancel">Anticipación mín. cancelar/reprogramar (hs)</label>
+                <input
+                  id="set-cancel"
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={168}
+                  value={settingsDraft.min_cancel_notice_hours}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, min_cancel_notice_hours: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="set-horizon">Días visibles hacia adelante</label>
+                <input
+                  id="set-horizon"
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={settingsDraft.booking_horizon_days}
+                  onChange={(e) =>
+                    setSettingsDraft({ ...settingsDraft, booking_horizon_days: e.target.value })
+                  }
+                />
+              </div>
+              <div>
+                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                  <Save size={15} /> Guardar reglas
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
 

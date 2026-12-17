@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   GraduationCap,
+  RefreshCw,
   Sparkles,
   Users,
   Video,
@@ -14,18 +15,23 @@ import {
 import { TEACHER_PROFILE } from '../data/initialData';
 import { formatPrice } from '../utils/currency';
 import { formatIsoDate, formatIsoTime, isIsoInFuture } from '../utils/dateTime';
+import { canStudentModifyBooking, generateAvailableSlots } from '../utils/scheduleEngine';
 import { getSafeExternalUrl } from '../utils/url';
 import ConfirmModal from './ConfirmModal';
 
 export default function StudentView({
   mode = 'catalog',
   classes,
-  slots,
+  rules,
+  exceptions,
+  busyIntervals,
+  settings,
   bookings,
   currency,
   onChangeCurrency,
   loadingData,
   onOpenBooking,
+  onOpenReschedule,
   onCancelBooking,
   onCopyLink,
 }) {
@@ -39,12 +45,21 @@ export default function StudentView({
       ? classes
       : classes.filter((c) => c.category === selectedCategory);
 
-  const availableSlotsCount = slots.filter(
-    (s) => !s.is_blocked && isIsoInFuture(s.start_at) && s.booked_count < s.capacity
-  ).length;
-  const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
+  const availableSlotsCount = useMemo(() => {
+    if (classes.length === 0) return 0;
+    const referenceClass = classes[0];
+    return generateAvailableSlots({
+      classItem: referenceClass,
+      rules,
+      exceptions,
+      busyIntervals,
+      settings: { ...settings, booking_horizon_days: 7 },
+    }).length;
+  }, [classes, rules, exceptions, busyIntervals, settings]);
 
+  const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
   const bookingToCancel = bookings.find((b) => b.id === confirmCancelId);
+  const minCancelHours = Number(settings?.min_cancel_notice_hours ?? 24);
 
   if (mode === 'my-classes') {
     return (
@@ -79,6 +94,13 @@ export default function StudentView({
           <div className="stack">
             {bookings.map((booking) => {
               const isCancelled = booking.status === 'Cancelada';
+              const isCompleted = booking.status === 'Completada';
+              const isFuture = isIsoInFuture(booking.start_at);
+              const canModify =
+                !isCancelled &&
+                !isCompleted &&
+                isFuture &&
+                canStudentModifyBooking(booking.start_at, minCancelHours);
               const safeMeetingUrl = getSafeExternalUrl(booking.meeting_link);
 
               return (
@@ -89,7 +111,7 @@ export default function StudentView({
                         className={`badge ${
                           isCancelled
                             ? 'badge-red'
-                            : booking.status === 'Confirmada' || booking.status === 'Completada'
+                            : booking.status === 'Confirmada' || isCompleted
                               ? 'badge-green'
                               : 'badge-amber'
                         }`}
@@ -119,6 +141,12 @@ export default function StudentView({
                         Nota: “{booking.student_notes}”
                       </p>
                     )}
+
+                    {!isCancelled && !isCompleted && isFuture && !canModify && (
+                      <p style={{ fontSize: '0.78rem', color: 'var(--ink-subtle)' }}>
+                        Dentro de las {minCancelHours} hs previas: cambios solo coordinando con la profesora.
+                      </p>
+                    )}
                   </div>
 
                   <div className="booking-actions">
@@ -144,15 +172,25 @@ export default function StudentView({
                         </button>
                       </>
                     )}
-                    {!isCancelled && isIsoInFuture(booking.start_at) && (
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm"
-                        onClick={() => setConfirmCancelId(booking.id)}
-                      >
-                        <XCircle size={15} />
-                        Cancelar
-                      </button>
+                    {canModify && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onOpenReschedule(booking)}
+                        >
+                          <RefreshCw size={14} />
+                          Reprogramar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          onClick={() => setConfirmCancelId(booking.id)}
+                        >
+                          <XCircle size={15} />
+                          Cancelar
+                        </button>
+                      </>
                     )}
                   </div>
                 </article>

@@ -1,27 +1,42 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, CheckCircle2, Clock, Globe, LogIn, Video, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, Globe, LogIn, RefreshCw, Video, X } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 import { formatPrice } from '../utils/currency';
-import { formatIsoDate, formatIsoTime, getUserTimeZone, isIsoInFuture } from '../utils/dateTime';
+import { formatIsoTime, getUserTimeZone } from '../utils/dateTime';
+import { generateAvailableSlots, groupSlotsByLocalDay } from '../utils/scheduleEngine';
 
 export default function BookingModal({
   classItem,
-  slots,
+  rules,
+  exceptions,
+  busyIntervals,
+  settings,
+  rescheduleBooking = null,
   defaultCurrency = 'USD',
   onClose,
   onConfirm,
 }) {
   const { user, profile } = useAuth();
-  const availableSlots = slots.filter(
-    (s) =>
-      !s.is_blocked &&
-      isIsoInFuture(s.start_at) &&
-      s.booked_count < Math.min(s.capacity, classItem.capacity || 1)
+  const isReschedule = Boolean(rescheduleBooking);
+
+  const availableSlots = useMemo(
+    () =>
+      generateAvailableSlots({
+        classItem,
+        rules,
+        exceptions,
+        busyIntervals,
+        settings,
+        excludeBookingStartAt: rescheduleBooking?.start_at ?? null,
+      }),
+    [classItem, rules, exceptions, busyIntervals, settings, rescheduleBooking]
   );
 
-  const [selectedSlotId, setSelectedSlotId] = useState(availableSlots[0]?.id || '');
-  const [currency, setCurrency] = useState(defaultCurrency);
+  const dayGroups = useMemo(() => groupSlotsByLocalDay(availableSlots), [availableSlots]);
+
+  const [selectedStartAt, setSelectedStartAt] = useState(() => availableSlots[0]?.start_at || '');
+  const [currency, setCurrency] = useState(rescheduleBooking?.currency || defaultCurrency);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const timeZone = getUserTimeZone();
@@ -45,17 +60,16 @@ export default function BookingModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!user || !selectedSlotId) return;
-    const slot = availableSlots.find((s) => s.id === selectedSlotId);
-    if (!slot) return;
+    if (!user || !selectedStartAt) return;
 
     setSubmitting(true);
     try {
       await onConfirm({
         classItem,
-        slot,
+        startAt: selectedStartAt,
         currency,
         notes: notes.trim(),
+        rescheduleBookingId: rescheduleBooking?.id ?? null,
       });
     } finally {
       setSubmitting(false);
@@ -73,7 +87,9 @@ export default function BookingModal({
       >
         <div className="modal-head">
           <div>
-            <span className="badge badge-indigo">{classItem.level}</span>
+            <span className="badge badge-indigo">
+              {isReschedule ? 'Reprogramar clase' : classItem.level}
+            </span>
             <h2 id="booking-modal-title" style={{ marginTop: 8 }}>
               {classItem.title}
             </h2>
@@ -95,61 +111,73 @@ export default function BookingModal({
         <form onSubmit={handleSubmit} className="stack">
           <div className="field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label>1. Elige un horario disponible</label>
+              <label>
+                1. {isReschedule ? 'Elige el nuevo horario' : 'Elige un horario disponible'}
+              </label>
               <span style={{ fontSize: '0.76rem', color: 'var(--ink-subtle)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Globe size={12} /> {timeZone}
               </span>
             </div>
-            {availableSlots.length === 0 ? (
+
+            {dayGroups.length === 0 ? (
               <div className="empty-state" style={{ padding: 20 }}>
                 <Calendar size={22} />
-                <span>No hay horarios disponibles en este momento. Vuelve pronto o consulta por nuevos turnos.</span>
+                <span>No hay horarios disponibles en los próximos días. Vuelve a consultar pronto.</span>
               </div>
             ) : (
-              <div className="slots-grid">
-                {availableSlots.map((slot) => {
-                  const maxSpots = Math.min(slot.capacity, classItem.capacity || 1);
-                  const remaining = maxSpots - slot.booked_count;
-                  return (
-                    <button
-                      key={slot.id}
-                      type="button"
-                      className={`slot-btn ${selectedSlotId === slot.id ? 'selected' : ''}`}
-                      onClick={() => setSelectedSlotId(slot.id)}
-                    >
-                      <strong style={{ textTransform: 'capitalize' }}>
-                        {formatIsoDate(slot.start_at, 'short')}
-                      </strong>
-                      <span style={{ fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <Clock size={13} /> {formatIsoTime(slot.start_at)} hs
-                        {maxSpots > 1 && ` · ${remaining} cupo${remaining === 1 ? '' : 's'}`}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="stack" style={{ maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
+                {dayGroups.map((group) => (
+                  <div key={group.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <strong style={{ fontSize: '0.82rem', textTransform: 'capitalize', color: 'var(--ink-muted)' }}>
+                      {group.label}
+                    </strong>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {group.items.map((slot) => (
+                        <button
+                          key={slot.start_at}
+                          type="button"
+                          className={`slot-btn ${selectedStartAt === slot.start_at ? 'selected' : ''}`}
+                          style={{ padding: '7px 12px', minWidth: 96 }}
+                          onClick={() => setSelectedStartAt(slot.start_at)}
+                        >
+                          <span style={{ fontSize: '0.85rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <Clock size={13} /> {formatIsoTime(slot.start_at)} hs
+                          </span>
+                          {slot.maxCapacity > 1 && (
+                            <span style={{ fontSize: '0.72rem', color: 'var(--ink-subtle)' }}>
+                              {slot.remainingSpots} cupo{slot.remainingSpots === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>
 
-          <div className="field">
-            <label>2. Moneda de pago</label>
-            <div className="nav-pills" style={{ width: 'fit-content' }}>
-              <button
-                type="button"
-                className={`nav-pill ${currency === 'USD' ? 'active' : ''}`}
-                onClick={() => setCurrency('USD')}
-              >
-                {formatPrice(classItem.price_usd, 'USD')}
-              </button>
-              <button
-                type="button"
-                className={`nav-pill ${currency === 'ARS' ? 'active' : ''}`}
-                onClick={() => setCurrency('ARS')}
-              >
-                {formatPrice(classItem.price_ars, 'ARS')}
-              </button>
+          {!isReschedule && (
+            <div className="field">
+              <label>2. Moneda de pago</label>
+              <div className="nav-pills" style={{ width: 'fit-content' }}>
+                <button
+                  type="button"
+                  className={`nav-pill ${currency === 'USD' ? 'active' : ''}`}
+                  onClick={() => setCurrency('USD')}
+                >
+                  {formatPrice(classItem.price_usd, 'USD')}
+                </button>
+                <button
+                  type="button"
+                  className={`nav-pill ${currency === 'ARS' ? 'active' : ''}`}
+                  onClick={() => setCurrency('ARS')}
+                >
+                  {formatPrice(classItem.price_ars, 'ARS')}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {!user ? (
             <div className="empty-state" style={{ padding: 18 }}>
@@ -164,44 +192,50 @@ export default function BookingModal({
             </div>
           ) : (
             <>
+              {!isReschedule && (
+                <>
+                  <div
+                    style={{
+                      background: 'var(--surface-muted)',
+                      padding: '10px 14px',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '0.84rem',
+                      color: 'var(--ink-muted)',
+                    }}
+                  >
+                    Reservando como <strong>{profile?.full_name || user.email}</strong> ({user.email})
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="student-notes">3. Objetivo o tema (opcional)</label>
+                    <textarea
+                      id="student-notes"
+                      className="textarea"
+                      rows={2}
+                      placeholder="Ej. Quiero practicar para una entrevista en inglés..."
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+
               <div
                 style={{
                   background: 'var(--surface-muted)',
                   padding: '10px 14px',
                   borderRadius: 'var(--radius-sm)',
-                  fontSize: '0.84rem',
-                  color: 'var(--ink-muted)',
-                }}
-              >
-                Reservando como <strong>{profile?.full_name || user.email}</strong> ({user.email})
-              </div>
-
-              <div className="field">
-                <label htmlFor="student-notes">3. Objetivo o tema (opcional)</label>
-                <textarea
-                  id="student-notes"
-                  className="textarea"
-                  rows={2}
-                  placeholder="Ej. Quiero practicar para una entrevista en inglés..."
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-              </div>
-
-              <div
-                style={{
-                  background: 'var(--surface-muted)',
-                  padding: '10px 14px',
-                  borderRadius: 'var(--radius-sm)',
-                  fontSize: '0.82rem',
+                  fontSize: '0.8rem',
                   color: 'var(--ink-muted)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
                 }}
               >
-                <Video size={16} color="var(--primary)" />
-                Al confirmar verás el enlace directo de {classItem.platform} en “Mis Clases”.
+                <Video size={16} color="var(--primary-ink)" />
+                <span>
+                  Puedes cancelar o reprogramar hasta {settings?.min_cancel_notice_hours ?? 24} hs antes del inicio.
+                </span>
               </div>
             </>
           )}
@@ -214,10 +248,14 @@ export default function BookingModal({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || !selectedSlotId || availableSlots.length === 0}
+                disabled={submitting || !selectedStartAt || availableSlots.length === 0}
               >
-                <CheckCircle2 size={16} />
-                {submitting ? 'Reservando...' : 'Confirmar reserva'}
+                {isReschedule ? <RefreshCw size={16} /> : <CheckCircle2 size={16} />}
+                {submitting
+                  ? 'Procesando...'
+                  : isReschedule
+                    ? 'Confirmar nuevo horario'
+                    : 'Confirmar reserva'}
               </button>
             )}
           </div>

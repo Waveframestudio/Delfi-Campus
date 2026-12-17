@@ -14,11 +14,15 @@ import { getSafeExternalUrl } from './utils/url';
 export default function App() {
   const { user, profile, isTeacher, signOut } = useAuth();
   const [classes, setClasses] = useState([]);
-  const [slots, setSlots] = useState([]);
+  const [rules, setRules] = useState([]);
+  const [exceptions, setExceptions] = useState([]);
+  const [busyIntervals, setBusyIntervals] = useState([]);
+  const [settings, setSettings] = useState(null);
   const [bookings, setBookings] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [currency, setCurrency] = useState('USD');
   const [bookingClass, setBookingClass] = useState(null);
+  const [rescheduleBooking, setRescheduleBooking] = useState(null);
   const [toast, setToast] = useState('');
 
   const toastTimerRef = useRef(null);
@@ -29,7 +33,7 @@ export default function App() {
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 3200);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3400);
   }, []);
 
   useEffect(() => {
@@ -41,33 +45,46 @@ export default function App() {
   }, []);
 
   const loadCampusData = useCallback(async () => {
-    setLoadingData(true);
     try {
-      const [classesRes, slotsRes] = await Promise.all([
+      const now = new Date();
+      const horizonEnd = new Date(now.getTime() + 90 * 24 * 3600 * 1000);
+
+      const [classesRes, rulesRes, exceptionsRes, settingsRes, busyRes] = await Promise.all([
         supabase
           .from('classes')
           .select('*')
           .eq('is_active', true)
           .order('created_at', { ascending: true }),
         supabase
-          .from('slots')
+          .from('availability_rules')
           .select('*')
-          .order('start_at', { ascending: true }),
+          .order('day_of_week', { ascending: true })
+          .order('start_time', { ascending: true }),
+        supabase
+          .from('availability_exceptions')
+          .select('*')
+          .gte('exception_date', now.toISOString().slice(0, 10))
+          .order('exception_date', { ascending: true }),
+        supabase.from('teacher_settings').select('*').eq('id', 1).maybeSingle(),
+        supabase.rpc('get_busy_intervals', {
+          p_from: now.toISOString(),
+          p_to: horizonEnd.toISOString(),
+        }),
       ]);
 
       if (classesRes.error) throw classesRes.error;
-      if (slotsRes.error) throw slotsRes.error;
-
       setClasses(classesRes.data || []);
-      setSlots(slotsRes.data || []);
+      setRules(rulesRes.data || []);
+      setExceptions(exceptionsRes.data || []);
+      if (settingsRes.data) setSettings(settingsRes.data);
+      setBusyIntervals(busyRes.data || []);
 
       if (user) {
-        const bookingsQuery = supabase
+        const { data: bookingsData, error: bookingsErr } = await supabase
           .from('bookings')
           .select('*, profiles:student_id(full_name, email)')
           .order('start_at', { ascending: false });
 
-        const { data: bookingsData, error: bookingsErr } = await bookingsQuery;
         if (bookingsErr) throw bookingsErr;
         setBookings(bookingsData || []);
       } else {
@@ -93,10 +110,34 @@ export default function App() {
     };
   }, [loadCampusData]);
 
-  const handleConfirmBooking = async ({ classItem, slot, currency: chosenCurrency, notes }) => {
-    const { error } = await supabase.rpc('book_class_slot', {
+  const handleConfirmBooking = async ({
+    classItem,
+    startAt,
+    currency: chosenCurrency,
+    notes,
+    rescheduleBookingId,
+  }) => {
+    if (rescheduleBookingId) {
+      const { error } = await supabase.rpc('reschedule_booking', {
+        p_booking_id: rescheduleBookingId,
+        p_new_start_at: startAt,
+      });
+
+      if (error) {
+        showToast(error.message || 'No se pudo reprogramar la clase.');
+        return;
+      }
+
+      setRescheduleBooking(null);
+      setBookingClass(null);
+      await loadCampusData();
+      showToast('¡Clase reprogramada con éxito!');
+      return;
+    }
+
+    const { error } = await supabase.rpc('book_recurring_slot', {
       p_class_id: classItem.id,
-      p_slot_id: slot.id,
+      p_start_at: startAt,
       p_currency: chosenCurrency,
       p_student_notes: notes,
     });
@@ -110,6 +151,22 @@ export default function App() {
     await loadCampusData();
     navigate('/mis-clases');
     showToast('¡Clase reservada! Ya tienes disponible tu enlace en Mis Clases.');
+  };
+
+  const handleOpenReschedule = (booking) => {
+    const matchedClass = classes.find((c) => c.id === booking.class_id) || {
+      id: booking.class_id,
+      title: booking.class_title,
+      level: booking.level,
+      duration_min: booking.duration_min,
+      modality: '1:1 Online',
+      capacity: 1,
+      platform: booking.platform,
+      price_usd: booking.price_amount,
+      price_ars: booking.price_amount,
+    };
+    setRescheduleBooking(booking);
+    setBookingClass(matchedClass);
   };
 
   const handleCancelBooking = async (bookingId) => {
@@ -191,24 +248,72 @@ export default function App() {
     showToast('Clase ocultada del catálogo.');
   };
 
-  const handleAddSlot = async ({ start_at, capacity }) => {
-    const { error } = await supabase.from('slots').insert({ start_at, capacity });
+  const handleAddRule = async (ruleData) => {
+    const { error } = await supabase.from('availability_rules').insert(ruleData);
     if (error) {
-      showToast(error.message || 'No se pudo agregar el horario.');
+      showToast(error.message || 'No se pudo agregar la franja horaria.');
       return;
     }
     await loadCampusData();
-    showToast('Horario disponible agregado.');
+    showToast('Franja semanal agregada.');
   };
 
-  const handleDeleteSlot = async (slotId) => {
-    const { error } = await supabase.from('slots').delete().eq('id', slotId);
+  const handleToggleRule = async (ruleId, isActive) => {
+    const { error } = await supabase
+      .from('availability_rules')
+      .update({ is_active: isActive })
+      .eq('id', ruleId);
+
     if (error) {
-      showToast(error.message || 'No se pudo eliminar el horario.');
+      showToast(error.message || 'No se pudo actualizar la franja.');
       return;
     }
     await loadCampusData();
-    showToast('Horario eliminado.');
+    showToast(isActive ? 'Franja activada.' : 'Franja pausada.');
+  };
+
+  const handleDeleteRule = async (ruleId) => {
+    const { error } = await supabase.from('availability_rules').delete().eq('id', ruleId);
+    if (error) {
+      showToast(error.message || 'No se pudo eliminar la franja.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Franja eliminada.');
+  };
+
+  const handleAddException = async (exData) => {
+    const { error } = await supabase.from('availability_exceptions').insert(exData);
+    if (error) {
+      showToast(error.message || 'No se pudo agregar el bloqueo.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Bloqueo guardado en la agenda.');
+  };
+
+  const handleDeleteException = async (exId) => {
+    const { error } = await supabase.from('availability_exceptions').delete().eq('id', exId);
+    if (error) {
+      showToast(error.message || 'No se pudo eliminar el bloqueo.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Bloqueo eliminado.');
+  };
+
+  const handleUpdateSettings = async (nextSettings) => {
+    const { error } = await supabase
+      .from('teacher_settings')
+      .update({ ...nextSettings, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+
+    if (error) {
+      showToast(error.message || 'No se pudieron guardar las reglas.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Reglas de agenda actualizadas.');
   };
 
   const handleCopyLink = async (link) => {
@@ -296,12 +401,19 @@ export default function App() {
                 <StudentView
                   mode="catalog"
                   classes={classes}
-                  slots={slots}
+                  rules={rules}
+                  exceptions={exceptions}
+                  busyIntervals={busyIntervals}
+                  settings={settings}
                   bookings={bookings}
                   currency={currency}
                   onChangeCurrency={setCurrency}
                   loadingData={loadingData}
-                  onOpenBooking={setBookingClass}
+                  onOpenBooking={(cls) => {
+                    setRescheduleBooking(null);
+                    setBookingClass(cls);
+                  }}
+                  onOpenReschedule={handleOpenReschedule}
                   onCancelBooking={handleCancelBooking}
                   onCopyLink={handleCopyLink}
                 />
@@ -314,12 +426,19 @@ export default function App() {
                   <StudentView
                     mode="my-classes"
                     classes={classes}
-                    slots={slots}
+                    rules={rules}
+                    exceptions={exceptions}
+                    busyIntervals={busyIntervals}
+                    settings={settings}
                     bookings={bookings}
                     currency={currency}
                     onChangeCurrency={setCurrency}
                     loadingData={loadingData}
-                    onOpenBooking={setBookingClass}
+                    onOpenBooking={(cls) => {
+                      setRescheduleBooking(null);
+                      setBookingClass(cls);
+                    }}
+                    onOpenReschedule={handleOpenReschedule}
                     onCancelBooking={handleCancelBooking}
                     onCopyLink={handleCopyLink}
                   />
@@ -332,12 +451,19 @@ export default function App() {
                 <ProtectedRoute requireTeacher>
                   <TeacherPanel
                     classes={classes}
-                    slots={slots}
+                    rules={rules}
+                    exceptions={exceptions}
+                    settings={settings}
                     bookings={bookings}
                     onAddClass={handleAddClass}
                     onDeleteClass={handleDeleteClass}
-                    onAddSlot={handleAddSlot}
-                    onDeleteSlot={handleDeleteSlot}
+                    onAddRule={handleAddRule}
+                    onToggleRule={handleToggleRule}
+                    onDeleteRule={handleDeleteRule}
+                    onAddException={handleAddException}
+                    onDeleteException={handleDeleteException}
+                    onUpdateSettings={handleUpdateSettings}
+                    onOpenReschedule={handleOpenReschedule}
                     onUpdateBookingLink={handleUpdateBookingLink}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
                   />
@@ -368,9 +494,16 @@ export default function App() {
       {bookingClass && (
         <BookingModal
           classItem={bookingClass}
-          slots={slots}
+          rules={rules}
+          exceptions={exceptions}
+          busyIntervals={busyIntervals}
+          settings={settings}
+          rescheduleBooking={rescheduleBooking}
           defaultCurrency={currency}
-          onClose={() => setBookingClass(null)}
+          onClose={() => {
+            setBookingClass(null);
+            setRescheduleBooking(null);
+          }}
           onConfirm={handleConfirmBooking}
         />
       )}
