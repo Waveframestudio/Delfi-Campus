@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { GraduationCap, LogIn, UserPlus } from 'lucide-react';
+import { Eye, GraduationCap, LayoutDashboard, LogIn, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 
 export default function LoginPage({ onNotify }) {
-  const { user, signIn, signUp, signInWithGoogle } = useAuth();
+  const { user, signIn, signUp, signInWithGoogle, startDevPreview } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = location.state?.from?.pathname || '/';
@@ -205,6 +205,51 @@ export default function LoginPage({ onNotify }) {
           >
             Continuar con Google
           </button>
+
+          {import.meta.env.DEV && (
+            <div
+              style={{
+                marginTop: 8,
+                padding: 12,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--surface-muted)',
+                border: '1px dashed var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Eye size={13} /> Acceso rápido de revisión (solo local)
+              </span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    startDevPreview('student');
+                    onNotify?.('Modo Preview: Vista Alumno');
+                    navigate('/mis-clases', { replace: true });
+                  }}
+                >
+                  Entrar como Alumno
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    startDevPreview('teacher');
+                    onNotify?.('Modo Preview: Profesora (Delfina)');
+                    navigate('/profesor', { replace: true });
+                  }}
+                >
+                  <LayoutDashboard size={14} /> Entrar como Delfina
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     </div>

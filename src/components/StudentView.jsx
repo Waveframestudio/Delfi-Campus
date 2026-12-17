@@ -6,6 +6,7 @@ import {
   BookOpenCheck,
   Calendar,
   CalendarPlus,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -16,6 +17,7 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
+  Star,
   Ticket,
   Upload,
   Users,
@@ -454,7 +456,7 @@ export default function StudentView({
     >
       <section className="hero">
         <div>
-          <h1 className="serif">Habla inglés con soltura, en clases diseñadas para ti.</h1>
+          <h1>Habla inglés con soltura, en clases diseñadas para ti.</h1>
           <p>
             Sesiones 1:1 y grupos reducidos en vivo por Google Meet o Zoom. Elige tu horario en tu
             propia zona horaria y comienza hoy.
@@ -732,6 +734,118 @@ export default function StudentView({
           </div>
         </section>
       )}
+
+      <section className="trust-section">
+        <div className="section-head">
+          <div>
+            <h2>¿Cómo funciona SpeakFlow?</h2>
+            <p className="section-sub">Empieza a practicar inglés en 3 simples pasos.</p>
+          </div>
+        </div>
+        <div className="grid-3">
+          <div className="card">
+            <div className="step-num">1</div>
+            <h3 style={{ fontSize: '1.02rem' }}>Elige programa y horario</h3>
+            <p className="class-desc">
+              Selecciona la clase que mejor se adapte a tu objetivo y elige un turno en tu zona horaria.
+            </p>
+          </div>
+          <div className="card">
+            <div className="step-num">2</div>
+            <h3 style={{ fontSize: '1.02rem' }}>Paga fácil en USD o ARS</h3>
+            <p className="class-desc">
+              Abona por MercadoPago, PayPal o transferencia bancaria, o usa créditos de un pack con descuento.
+            </p>
+          </div>
+          <div className="card">
+            <div className="step-num">3</div>
+            <h3 style={{ fontSize: '1.02rem' }}>Conéctate y recibe feedback</h3>
+            <p className="class-desc">
+              Entra directo desde Mis Clases por Google Meet o Zoom y accede a tus tareas y materiales.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="trust-section">
+        <div className="section-head">
+          <div>
+            <h2>Lo que dicen los alumnos</h2>
+            <p className="section-sub">Experiencias reales de quienes ya practican con {teacherProfile.name}.</p>
+          </div>
+        </div>
+        <div className="grid-3">
+          {[
+            {
+              name: 'Martín R.',
+              goal: 'Entrevista laboral en IT',
+              quote:
+                'En cuatro clases de Business English gané la seguridad que necesitaba para responder entrevistas técnicas en inglés.',
+            },
+            {
+              name: 'Lucía M.',
+              goal: 'Club de Conversación (B1)',
+              quote:
+                'Las clases son súper dinámicas y prácticas. El feedback y los materiales después de cada sesión marcan la diferencia.',
+            },
+            {
+              name: 'Valentina G.',
+              goal: 'Inglés desde cero (A1)',
+              quote:
+                'Tenía miedo de hablar, pero desde el primer día me sentí cómoda. Poder reprogramar fácil desde el campus es un plus.',
+            },
+          ].map((rev) => (
+            <article key={rev.name} className="card" style={{ background: 'var(--surface-muted)' }}>
+              <div style={{ display: 'flex', gap: 3, color: 'var(--accent)' }} aria-label="5 de 5 estrellas">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Star key={i} size={14} fill="currentColor" />
+                ))}
+              </div>
+              <p className="class-desc">“{rev.quote}”</p>
+              <div style={{ fontSize: '0.84rem' }}>
+                <strong>{rev.name}</strong> · <span style={{ color: 'var(--ink-muted)' }}>{rev.goal}</span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="trust-section">
+        <div className="section-head">
+          <div>
+            <h2>Preguntas frecuentes</h2>
+            <p className="section-sub">Resolvemos tus dudas antes de reservar.</p>
+          </div>
+        </div>
+        <div className="stack">
+          {[
+            {
+              q: '¿Qué necesito para tomar las clases?',
+              a: 'Solo conexión a internet, micrófono/cámara y una cuenta gratuita en Google Meet o Zoom. El enlace aparece en tu sección Mis Clases.',
+            },
+            {
+              q: '¿Puedo cancelar o reprogramar si surge un imprevisto?',
+              a: `Sí. Desde Mis Clases puedes reprogramar o cancelar sin cargo hasta ${minCancelHours} horas antes del inicio de tu clase.`,
+            },
+            {
+              q: '¿En qué moneda puedo pagar?',
+              a: 'Aceptamos pesos argentinos (ARS) vía MercadoPago o transferencia bancaria, y dólares estadounidenses (USD) vía PayPal.',
+            },
+            {
+              q: '¿Qué pasa si no sé cuál es mi nivel de inglés?',
+              a: 'Puedes consultar nuestra guía de niveles CEFR arriba o reservar una primera clase 1:1 donde evaluamos tu nivel en vivo.',
+            },
+          ].map((item) => (
+            <details key={item.q} className="faq-item">
+              <summary>
+                <span>{item.q}</span>
+                <ChevronDown size={16} color="var(--ink-muted)" />
+              </summary>
+              <p>{item.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
 
       <CefrGuideModal
         open={cefrOpen}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { BookOpen, Calendar, GraduationCap, LayoutDashboard, LogIn, LogOut } from 'lucide-react';
 import { supabase } from './lib/supabase';
@@ -16,7 +16,7 @@ import { sendBookingNotification } from './utils/notifications';
 import { getSafeExternalUrl } from './utils/url';
 
 export default function App() {
-  const { user, profile, isTeacher, signOut } = useAuth();
+  const { user, profile, isTeacher, isDevPreview, signOut } = useAuth();
   const [classes, setClasses] = useState([]);
   const [packs, setPacks] = useState([]);
   const [studentPacks, setStudentPacks] = useState([]);
@@ -36,6 +36,8 @@ export default function App() {
 
   const toastTimerRef = useRef(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const isTeacherRoute = location.pathname.startsWith('/profesor');
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -100,7 +102,7 @@ export default function App() {
       if (settingsRes.data) setSettings(settingsRes.data);
       setBusyIntervals(busyRes.data || []);
 
-      if (user) {
+      if (user && !isDevPreview) {
         const [bookingsRes, studentPacksRes] = await Promise.all([
           supabase
             .from('bookings')
@@ -126,6 +128,81 @@ export default function App() {
         } else {
           setStudents([]);
         }
+      } else if (isDevPreview) {
+        const sampleStart = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
+        const samplePast = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+        setBookings([
+          {
+            id: 'preview-bk-1',
+            class_id: classesRes.data?.[0]?.id || 'cls-1',
+            student_id: 'dev-student-1',
+            class_title: classesRes.data?.[0]?.title || 'Club de Conversación',
+            level: 'B1 - B2',
+            duration_min: 50,
+            price_amount: 15,
+            currency: 'USD',
+            payment_method: 'Transferencia',
+            payment_status: 'En revisión',
+            start_at: sampleStart,
+            platform: 'Google Meet',
+            meeting_link: 'https://meet.google.com/abc-defg-hij',
+            status: 'Confirmada',
+            student_notes: 'Quiero practicar fluidez para entrevistas.',
+            teacher_feedback: '',
+            homework: '',
+            created_at: new Date().toISOString(),
+            profiles: { full_name: 'Sofía Gómez', email: 'sofia@ejemplo.com' },
+            class_materials: [],
+          },
+          {
+            id: 'preview-bk-2',
+            class_id: classesRes.data?.[0]?.id || 'cls-1',
+            student_id: 'dev-student-1',
+            class_title: 'Business English & Entrevistas',
+            level: 'B2 - C1',
+            duration_min: 60,
+            price_amount: 29000,
+            currency: 'ARS',
+            payment_method: 'MercadoPago',
+            payment_status: 'Pagada',
+            start_at: samplePast,
+            platform: 'Zoom',
+            meeting_link: 'https://zoom.us/j/98765432100',
+            status: 'Completada',
+            student_notes: '',
+            teacher_feedback: 'Excelente pronunciación y uso de phrasal verbs.',
+            homework: 'Preparar presentación de 3 minutos sobre tu proyecto.',
+            created_at: samplePast,
+            profiles: { full_name: 'Sofía Gómez', email: 'sofia@ejemplo.com' },
+            class_materials: [
+              { id: 'mat-1', title: 'Guía Entrevistas IT', url: 'https://meet.google.com', material_type: 'link' },
+            ],
+          },
+        ]);
+        setStudentPacks([
+          {
+            id: 'preview-pack-1',
+            student_id: 'dev-student-1',
+            pack_name: 'Pack 4 Clases',
+            credits_total: 4,
+            credits_remaining: 3,
+            price_amount: 54,
+            currency: 'USD',
+            payment_method: 'PayPal',
+            payment_status: 'Pagada',
+            created_at: new Date().toISOString(),
+            profiles: { full_name: 'Sofía Gómez', email: 'sofia@ejemplo.com' },
+          },
+        ]);
+        setStudents([
+          {
+            id: 'dev-student-1',
+            full_name: 'Sofía Gómez',
+            email: 'sofia@ejemplo.com',
+            level: 'B1',
+            teacher_notes: 'Enfocada en entrevistas laborales.',
+          },
+        ]);
       } else {
         setBookings([]);
         setStudentPacks([]);
@@ -137,7 +214,7 @@ export default function App() {
     } finally {
       setLoadingData(false);
     }
-  }, [user, isTeacher, showToast]);
+  }, [user, isTeacher, isDevPreview, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -627,7 +704,7 @@ export default function App() {
       </header>
 
       <main className="main">
-        <div className="container">
+        <div className={`container ${isTeacherRoute ? 'container-wide' : ''}`}>
           <Routes>
             <Route
               path="/"
@@ -745,13 +822,6 @@ export default function App() {
             <Link to="/terminos">Términos</Link>
             <Link to="/privacidad">Privacidad</Link>
             <Link to="/politica-cancelacion">Cancelaciones</Link>
-            <Link
-              to="/profesor"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ink-muted)' }}
-            >
-              <LayoutDashboard size={14} />
-              Acceso profesora
-            </Link>
           </div>
         </div>
       </footer>
