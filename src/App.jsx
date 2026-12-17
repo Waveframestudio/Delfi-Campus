@@ -10,6 +10,8 @@ import BookingModal from './components/BookingModal';
 import PackModal from './components/PackModal';
 import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
+import LegalPage from './pages/LegalPage';
+import { sendBookingNotification } from './utils/notifications';
 import { getSafeExternalUrl } from './utils/url';
 
 export default function App() {
@@ -172,6 +174,13 @@ export default function App() {
       setBookingClass(null);
       await loadCampusData();
       showToast('¡Clase reprogramada con éxito!');
+      void sendBookingNotification({
+        event: 'booking_rescheduled',
+        toEmail: user?.email,
+        studentName: profile?.full_name,
+        classTitle: classItem.title,
+        startAt,
+      });
       return;
     }
 
@@ -194,6 +203,13 @@ export default function App() {
     await loadCampusData();
     navigate('/mis-clases');
     showToast('¡Clase reservada! Ya tienes disponible tu enlace en Mis Clases.');
+    void sendBookingNotification({
+      event: 'booking_confirmed',
+      toEmail: user?.email,
+      studentName: profile?.full_name,
+      classTitle: classItem.title,
+      startAt,
+    });
   };
 
   const handleConfirmPack = async ({ pack, currency: chosenCurrency, paymentMethod, proofPath }) => {
@@ -708,6 +724,9 @@ export default function App() {
               }
             />
             <Route path="/login" element={<LoginPage onNotify={showToast} />} />
+            <Route path="/terminos" element={<LegalPage type="terminos" />} />
+            <Route path="/privacidad" element={<LegalPage type="privacidad" />} />
+            <Route path="/politica-cancelacion" element={<LegalPage type="cancelacion" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
@@ -718,13 +737,18 @@ export default function App() {
           <span>
             Delfi&apos;s Campus · Clases de inglés online con {teacherNameDisplay}
           </span>
-          <Link
-            to="/profesor"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ink-muted)' }}
-          >
-            <LayoutDashboard size={14} />
-            Acceso profesora
-          </Link>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Link to="/terminos">Términos</Link>
+            <Link to="/privacidad">Privacidad</Link>
+            <Link to="/politica-cancelacion">Cancelaciones</Link>
+            <Link
+              to="/profesor"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ink-muted)' }}
+            >
+              <LayoutDashboard size={14} />
+              Acceso profesora
+            </Link>
+          </div>
         </div>
       </footer>
 
