@@ -1,25 +1,32 @@
 :root {
-  --bg: #faf9f6;
-  --surface: #ffffff;
-  --surface-muted: #f4f3ef;
-  --ink: #18181b;
-  --ink-muted: #52525b;
-  --ink-subtle: #71717a;
-  --border: #e4e4e7;
-  --primary: #3730a3;
-  --primary-hover: #312e81;
-  --primary-soft: #eef2ff;
-  --accent: #d97706;
-  --accent-soft: #fef3c7;
-  --success: #059669;
-  --success-soft: #ecfdf5;
-  --danger: #dc2626;
-  --danger-soft: #fef2f2;
+  /* Regla 60% / 30% / 10%:
+     60% Base Oatmeal (#E0D1B8 + tintes cálidos)
+     30% Estructura Sandy Beige (#C8B39A + tintes de soporte)
+     10% Acento Warm Taupe (#9A8472 + variantes accesibles) */
+  --bg: #f6f1e7;
+  --surface: #fcfaf6;
+  --surface-muted: #ede3d3;
+  --surface-oatmeal: #e0d1b8;
+  --secondary: #c8b39a;
+  --ink: #2c241e;
+  --ink-muted: #5c4f44;
+  --ink-subtle: #786a5e;
+  --border: #d9cbb6;
+  --primary: #9a8472;
+  --primary-hover: #836e5d;
+  --primary-ink: #6d5a4b;
+  --primary-soft: #efe8df;
+  --accent: #b47b44;
+  --accent-soft: #f7ebdd;
+  --success: #3e7b5e;
+  --success-soft: #eaf4ee;
+  --danger: #b8423b;
+  --danger-soft: #fceceb;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
-  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.05);
-  --shadow-md: 0 8px 24px rgba(24, 24, 27, 0.07);
+  --shadow-sm: 0 1px 2px rgba(44, 36, 30, 0.06);
+  --shadow-md: 0 8px 24px rgba(44, 36, 30, 0.09);
 }
 
 *,
@@ -82,7 +89,7 @@ a {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(250, 249, 246, 0.88);
+  background: rgba(246, 241, 231, 0.9);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
@@ -147,7 +154,7 @@ a {
 
 .nav-pill.active {
   background: var(--surface);
-  color: var(--primary);
+  color: var(--primary-ink);
   box-shadow: var(--shadow-sm);
 }
 
@@ -252,12 +259,12 @@ a:focus-visible {
 
 .badge-indigo {
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--primary-ink);
 }
 
 .badge-amber {
-  background: var(--accent-soft);
-  color: #92400e;
+  background: var(--surface-oatmeal);
+  color: var(--ink);
 }
 
 .badge-green {
@@ -335,7 +342,7 @@ a:focus-visible {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--primary), #6366f1);
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
   color: #fff;
   font-weight: 700;
   display: grid;
@@ -607,7 +614,7 @@ a:focus-visible {
 .slot-btn.selected {
   background: var(--primary-soft);
   border-color: var(--primary);
-  color: var(--primary);
+  color: var(--primary-ink);
 }
 
 /* Modal */

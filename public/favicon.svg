@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#3730A3" />
+  <rect width="64" height="64" rx="16" fill="#9A8472" />
   <path
     d="M32 18L12 27.5L32 37L52 27.5L32 18Z"
-    stroke="#FFFFFF"
+    stroke="#FCF9F4"
     stroke-width="3.2"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
   <path
     d="M20 31.5V41.5C20 44.5 25.4 47.5 32 47.5C38.6 47.5 44 44.5 44 41.5V31.5"
-    stroke="#FFFFFF"
+    stroke="#FCF9F4"
     stroke-width="3.2"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
   <path
     d="M49 29V41"
-    stroke="#FBBF24"
+    stroke="#E0D1B8"
     stroke-width="3.2"
     stroke-linecap="round"
   />

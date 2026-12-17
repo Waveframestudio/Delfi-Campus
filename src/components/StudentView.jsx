@@ -12,7 +12,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TEACHER_PROFILE } from '../data/initialData';
-import { formatLocalDate, isSlotInFuture } from '../utils/dateTime';
+import { formatPrice } from '../utils/currency';
+import { formatIsoDate, formatIsoTime, isIsoInFuture } from '../utils/dateTime';
 import { getSafeExternalUrl } from '../utils/url';
 import ConfirmModal from './ConfirmModal';
 
@@ -21,6 +22,9 @@ export default function StudentView({
   classes,
   slots,
   bookings,
+  currency,
+  onChangeCurrency,
+  loadingData,
   onOpenBooking,
   onCancelBooking,
   onCopyLink,
@@ -36,7 +40,7 @@ export default function StudentView({
       : classes.filter((c) => c.category === selectedCategory);
 
   const availableSlotsCount = slots.filter(
-    (s) => s.available && isSlotInFuture(s.date, s.time)
+    (s) => !s.is_blocked && isIsoInFuture(s.start_at) && s.booked_count < s.capacity
   ).length;
   const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
 
@@ -58,7 +62,11 @@ export default function StudentView({
           </Link>
         </div>
 
-        {bookings.length === 0 ? (
+        {loadingData ? (
+          <div className="empty-state">
+            <strong>Cargando tus clases...</strong>
+          </div>
+        ) : bookings.length === 0 ? (
           <div className="empty-state">
             <Calendar size={28} />
             <strong>Todavía no tienes clases reservadas</strong>
@@ -71,7 +79,7 @@ export default function StudentView({
           <div className="stack">
             {bookings.map((booking) => {
               const isCancelled = booking.status === 'Cancelada';
-              const safeMeetingUrl = getSafeExternalUrl(booking.meetingLink);
+              const safeMeetingUrl = getSafeExternalUrl(booking.meeting_link);
 
               return (
                 <article key={booking.id} className="booking-card">
@@ -81,7 +89,7 @@ export default function StudentView({
                         className={`badge ${
                           isCancelled
                             ? 'badge-red'
-                            : booking.status === 'Confirmada'
+                            : booking.status === 'Confirmada' || booking.status === 'Completada'
                               ? 'badge-green'
                               : 'badge-amber'
                         }`}
@@ -90,23 +98,25 @@ export default function StudentView({
                       </span>
                       <span className="badge badge-indigo">{booking.level}</span>
                       <span className="badge badge-neutral">{booking.platform}</span>
+                      <span className="badge badge-neutral">
+                        {formatPrice(booking.price_amount, booking.currency)}
+                      </span>
                     </div>
 
-                    <h3 style={{ fontSize: '1.05rem', marginTop: 2 }}>{booking.classTitle}</h3>
+                    <h3 style={{ fontSize: '1.05rem', marginTop: 2 }}>{booking.class_title}</h3>
 
                     <div className="teacher-meta">
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
-                        <Calendar size={14} /> {formatLocalDate(booking.date, 'long')}
+                        <Calendar size={14} /> {formatIsoDate(booking.start_at, 'long')}
                       </span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Clock size={14} /> {booking.time} hs ({booking.duration} min)
+                        <Clock size={14} /> {formatIsoTime(booking.start_at)} hs ({booking.duration_min} min)
                       </span>
-                      <span>Alumno: {booking.studentName}</span>
                     </div>
 
-                    {booking.notes && (
+                    {booking.student_notes && (
                       <p style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
-                        Nota: “{booking.notes}”
+                        Nota: “{booking.student_notes}”
                       </p>
                     )}
                   </div>
@@ -134,7 +144,7 @@ export default function StudentView({
                         </button>
                       </>
                     )}
-                    {!isCancelled && (
+                    {!isCancelled && isIsoInFuture(booking.start_at) && (
                       <button
                         type="button"
                         className="btn btn-danger-ghost btn-sm"
@@ -156,7 +166,7 @@ export default function StudentView({
           title="¿Cancelar esta reserva?"
           description={
             bookingToCancel
-              ? `Se cancelará tu clase "${bookingToCancel.classTitle}" del ${formatLocalDate(bookingToCancel.date, 'short')} a las ${bookingToCancel.time} hs y se liberará el horario.`
+              ? `Se cancelará tu clase "${bookingToCancel.class_title}" del ${formatIsoDate(bookingToCancel.start_at, 'short')} a las ${formatIsoTime(bookingToCancel.start_at)} hs y se liberará el horario.`
               : ''
           }
           confirmLabel="Sí, cancelar clase"
@@ -223,54 +233,85 @@ export default function StudentView({
             <h2>Catálogo de Clases</h2>
             <p className="section-sub">Elige el programa ideal para tu nivel y reserva tu horario.</p>
           </div>
-          <div className="filter-row">
-            {categories.map((cat) => (
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="nav-pills" aria-label="Seleccionar moneda">
               <button
-                key={cat}
                 type="button"
-                className={`filter-chip ${selectedCategory === cat ? 'active' : ''}`}
-                onClick={() => setSelectedCategory(cat)}
+                className={`nav-pill ${currency === 'USD' ? 'active' : ''}`}
+                onClick={() => onChangeCurrency('USD')}
               >
-                {cat}
+                USD
               </button>
-            ))}
+              <button
+                type="button"
+                className={`nav-pill ${currency === 'ARS' ? 'active' : ''}`}
+                onClick={() => onChangeCurrency('ARS')}
+              >
+                ARS
+              </button>
+            </div>
+            <div className="filter-row">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`filter-chip ${selectedCategory === cat ? 'active' : ''}`}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="grid-3">
-          {filteredClasses.map((item) => (
-            <article key={item.id} className="card card-hover">
-              <div className="class-top">
-                <span className="badge badge-indigo">{item.level}</span>
-                <span className="badge badge-neutral">{item.platform}</span>
-              </div>
+        {loadingData ? (
+          <div className="empty-state">
+            <strong>Cargando catálogo de clases...</strong>
+          </div>
+        ) : (
+          <div className="grid-3">
+            {filteredClasses.map((item) => {
+              const displayPrice = currency === 'ARS' ? item.price_ars : item.price_usd;
+              return (
+                <article key={item.id} className="card card-hover">
+                  <div className="class-top">
+                    <span className="badge badge-indigo">{item.level}</span>
+                    <span className="badge badge-neutral">{item.platform}</span>
+                  </div>
 
-              <div>
-                <h3 className="class-title">{item.title}</h3>
-              </div>
+                  <div>
+                    <h3 className="class-title">{item.title}</h3>
+                  </div>
 
-              <p className="class-desc">{item.description}</p>
+                  <p className="class-desc">{item.description}</p>
 
-              <div className="class-meta">
-                <span>
-                  <Clock size={14} /> {item.duration} min
-                </span>
-                <span>
-                  <Users size={14} /> {item.modality}
-                </span>
-              </div>
+                  <div className="class-meta">
+                    <span>
+                      <Clock size={14} /> {item.duration_min} min
+                    </span>
+                    <span>
+                      <Users size={14} /> {item.modality}
+                    </span>
+                  </div>
 
-              <div className="class-footer">
-                <div className="price">
-                  ${item.price} <small>USD / clase</small>
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpenBooking(item)}>
-                  Reservar clase
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
+                  <div className="class-footer">
+                    <div className="price">
+                      {formatPrice(displayPrice, currency)} <small>/ clase</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onOpenBooking(item)}
+                    >
+                      Reservar clase
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
     </>
   );

@@ -1,56 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { BookOpen, Calendar, GraduationCap, LayoutDashboard } from 'lucide-react';
-import {
-  INITIAL_BOOKINGS,
-  INITIAL_CLASSES,
-  INITIAL_SLOTS,
-  TEACHER_PROFILE,
-} from './data/initialData';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { BookOpen, Calendar, GraduationCap, LayoutDashboard, LogIn, LogOut } from 'lucide-react';
+import { supabase } from './lib/supabase';
+import { useAuth } from './context/useAuth';
+import { TEACHER_PROFILE } from './data/initialData';
 import StudentView from './components/StudentView';
 import TeacherPanel from './components/TeacherPanel';
 import BookingModal from './components/BookingModal';
-import { isSlotInFuture } from './utils/dateTime';
+import ProtectedRoute from './components/ProtectedRoute';
+import LoginPage from './pages/LoginPage';
 import { getSafeExternalUrl } from './utils/url';
 
-const STORAGE_KEYS = {
-  classes: 'delfis_campus_classes_v1',
-  slots: 'delfis_campus_slots_v1',
-  bookings: 'delfis_campus_bookings_v1',
-};
-
-function loadState(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export default function App() {
-  const [classes, setClasses] = useState(() => loadState(STORAGE_KEYS.classes, INITIAL_CLASSES));
-  const [slots, setSlots] = useState(() => loadState(STORAGE_KEYS.slots, INITIAL_SLOTS));
-  const [bookings, setBookings] = useState(() => loadState(STORAGE_KEYS.bookings, INITIAL_BOOKINGS));
+  const { user, profile, isTeacher, signOut } = useAuth();
+  const [classes, setClasses] = useState([]);
+  const [slots, setSlots] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
+  const [currency, setCurrency] = useState('USD');
   const [bookingClass, setBookingClass] = useState(null);
   const [toast, setToast] = useState('');
 
   const toastTimerRef = useRef(null);
   const navigate = useNavigate();
-  const location = useLocation();
-  const isTeacherRoute = location.pathname.startsWith('/profesor');
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.classes, JSON.stringify(classes));
-  }, [classes]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.slots, JSON.stringify(slots));
-  }, [slots]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.bookings, JSON.stringify(bookings));
-  }, [bookings]);
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3200);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -60,102 +40,174 @@ export default function App() {
     };
   }, []);
 
-  const showToast = (msg) => {
-    setToast(msg);
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
+  const loadCampusData = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      const [classesRes, slotsRes] = await Promise.all([
+        supabase
+          .from('classes')
+          .select('*')
+          .eq('is_active', true)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('slots')
+          .select('*')
+          .order('start_at', { ascending: true }),
+      ]);
+
+      if (classesRes.error) throw classesRes.error;
+      if (slotsRes.error) throw slotsRes.error;
+
+      setClasses(classesRes.data || []);
+      setSlots(slotsRes.data || []);
+
+      if (user) {
+        const bookingsQuery = supabase
+          .from('bookings')
+          .select('*, profiles:student_id(full_name, email)')
+          .order('start_at', { ascending: false });
+
+        const { data: bookingsData, error: bookingsErr } = await bookingsQuery;
+        if (bookingsErr) throw bookingsErr;
+        setBookings(bookingsData || []);
+      } else {
+        setBookings([]);
+      }
+    } catch (err) {
+      console.error('Error cargando datos de Supabase:', err);
+      showToast('No se pudieron cargar los datos del campus.');
+    } finally {
+      setLoadingData(false);
     }
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 3000);
-  };
+  }, [user, showToast]);
 
-  const handleConfirmBooking = ({ classItem, slot, studentName, studentEmail, notes }) => {
-    const newBooking = {
-      id: `bk-${Date.now()}`,
-      classId: classItem.id,
-      classTitle: classItem.title,
-      level: classItem.level,
-      price: classItem.price,
-      duration: classItem.duration,
-      studentName,
-      studentEmail,
-      date: slot.date,
-      time: slot.time,
-      slotId: slot.id,
-      platform: classItem.platform,
-      meetingLink: getSafeExternalUrl(classItem.defaultLink),
-      status: 'Confirmada',
-      notes,
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (active) {
+        await loadCampusData();
+      }
+    })();
+    return () => {
+      active = false;
     };
+  }, [loadCampusData]);
 
-    setBookings((prev) => [newBooking, ...prev]);
-    setSlots((prev) =>
-      prev.map((s) => (s.id === slot.id ? { ...s, available: false } : s))
-    );
+  const handleConfirmBooking = async ({ classItem, slot, currency: chosenCurrency, notes }) => {
+    const { error } = await supabase.rpc('book_class_slot', {
+      p_class_id: classItem.id,
+      p_slot_id: slot.id,
+      p_currency: chosenCurrency,
+      p_student_notes: notes,
+    });
+
+    if (error) {
+      showToast(error.message || 'No se pudo completar la reserva.');
+      return;
+    }
+
     setBookingClass(null);
+    await loadCampusData();
     navigate('/mis-clases');
     showToast('¡Clase reservada! Ya tienes disponible tu enlace en Mis Clases.');
   };
 
-  const handleCancelBooking = (bookingId) => {
-    const target = bookings.find((b) => b.id === bookingId);
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, status: 'Cancelada' } : b))
-    );
-    if (target?.slotId && isSlotInFuture(target.date, target.time)) {
-      setSlots((prev) =>
-        prev.map((s) => (s.id === target.slotId ? { ...s, available: true } : s))
-      );
+  const handleCancelBooking = async (bookingId) => {
+    const { error } = await supabase.rpc('cancel_booking', {
+      p_booking_id: bookingId,
+    });
+
+    if (error) {
+      showToast(error.message || 'No se pudo cancelar la reserva.');
+      return;
     }
+
+    await loadCampusData();
     showToast('Reserva cancelada y horario liberado.');
   };
 
-  const handleUpdateBookingStatus = (bookingId, status) => {
-    const target = bookings.find((b) => b.id === bookingId);
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, status } : b))
-    );
-    if (target?.slotId) {
-      const canRelease = status === 'Cancelada' && isSlotInFuture(target.date, target.time);
-      setSlots((prev) =>
-        prev.map((s) => (s.id === target.slotId ? { ...s, available: canRelease } : s))
-      );
+  const handleUpdateBookingStatus = async (bookingId, status) => {
+    if (status === 'Cancelada') {
+      await handleCancelBooking(bookingId);
+      return;
     }
+
+    const { error } = await supabase
+      .from('bookings')
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('id', bookingId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo actualizar el estado.');
+      return;
+    }
+
+    await loadCampusData();
     showToast(`Estado actualizado a ${status}.`);
   };
 
-  const handleUpdateBookingLink = (bookingId, meetingLink) => {
+  const handleUpdateBookingLink = async (bookingId, meetingLink) => {
     const trimmed = meetingLink.trim();
     if (trimmed && !getSafeExternalUrl(trimmed)) {
       showToast('Ingresa una URL válida que comience con https:// o http://.');
       return;
     }
-    setBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, meetingLink: trimmed } : b))
-    );
+
+    const { error } = await supabase
+      .from('bookings')
+      .update({ meeting_link: trimmed, updated_at: new Date().toISOString() })
+      .eq('id', bookingId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo actualizar el enlace.');
+      return;
+    }
+
+    await loadCampusData();
     showToast('Enlace de videollamada actualizado.');
   };
 
-  const handleAddClass = (classData) => {
-    const item = { id: `cls-${Date.now()}`, ...classData };
-    setClasses((prev) => [item, ...prev]);
+  const handleAddClass = async (classData) => {
+    const { error } = await supabase.from('classes').insert(classData);
+    if (error) {
+      showToast(error.message || 'No se pudo publicar la clase.');
+      return;
+    }
+    await loadCampusData();
     showToast('Nueva clase publicada en el catálogo.');
   };
 
-  const handleDeleteClass = (classId) => {
-    setClasses((prev) => prev.filter((c) => c.id !== classId));
-    showToast('Clase eliminada del catálogo.');
+  const handleDeleteClass = async (classId) => {
+    const { error } = await supabase
+      .from('classes')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('id', classId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo ocultar la clase.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Clase ocultada del catálogo.');
   };
 
-  const handleAddSlot = ({ date, time }) => {
-    const newSlot = { id: `slot-${Date.now()}`, date, time, available: true };
-    setSlots((prev) =>
-      [...prev, newSlot].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
-    );
+  const handleAddSlot = async ({ start_at, capacity }) => {
+    const { error } = await supabase.from('slots').insert({ start_at, capacity });
+    if (error) {
+      showToast(error.message || 'No se pudo agregar el horario.');
+      return;
+    }
+    await loadCampusData();
     showToast('Horario disponible agregado.');
   };
 
-  const handleDeleteSlot = (slotId) => {
-    setSlots((prev) => prev.filter((s) => s.id !== slotId));
+  const handleDeleteSlot = async (slotId) => {
+    const { error } = await supabase.from('slots').delete().eq('id', slotId);
+    if (error) {
+      showToast(error.message || 'No se pudo eliminar el horario.');
+      return;
+    }
+    await loadCampusData();
     showToast('Horario eliminado.');
   };
 
@@ -166,6 +218,12 @@ export default function App() {
     } catch {
       showToast('No se pudo copiar automáticamente.');
     }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/');
+    showToast('Sesión cerrada.');
   };
 
   const activeBookingsCount = bookings.filter((b) => b.status !== 'Cancelada').length;
@@ -197,13 +255,35 @@ export default function App() {
               <Calendar size={15} />
               Mis Clases ({activeBookingsCount})
             </NavLink>
+            {isTeacher && (
+              <NavLink
+                to="/profesor"
+                className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+              >
+                <LayoutDashboard size={15} />
+                Panel Profesora
+              </NavLink>
+            )}
           </nav>
 
-          {isTeacherRoute && (
-            <Link to="/" className="btn btn-secondary btn-sm">
-              Volver al campus
-            </Link>
-          )}
+          <div className="role-switch">
+            {user ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', fontWeight: 600 }}>
+                  {profile?.full_name || user.email}
+                </span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSignOut}>
+                  <LogOut size={14} />
+                  Salir
+                </button>
+              </div>
+            ) : (
+              <Link to="/login" className="btn btn-primary btn-sm">
+                <LogIn size={14} />
+                Ingresar
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 
@@ -218,6 +298,9 @@ export default function App() {
                   classes={classes}
                   slots={slots}
                   bookings={bookings}
+                  currency={currency}
+                  onChangeCurrency={setCurrency}
+                  loadingData={loadingData}
                   onOpenBooking={setBookingClass}
                   onCancelBooking={handleCancelBooking}
                   onCopyLink={handleCopyLink}
@@ -227,33 +310,41 @@ export default function App() {
             <Route
               path="/mis-clases"
               element={
-                <StudentView
-                  mode="my-classes"
-                  classes={classes}
-                  slots={slots}
-                  bookings={bookings}
-                  onOpenBooking={setBookingClass}
-                  onCancelBooking={handleCancelBooking}
-                  onCopyLink={handleCopyLink}
-                />
+                <ProtectedRoute>
+                  <StudentView
+                    mode="my-classes"
+                    classes={classes}
+                    slots={slots}
+                    bookings={bookings}
+                    currency={currency}
+                    onChangeCurrency={setCurrency}
+                    loadingData={loadingData}
+                    onOpenBooking={setBookingClass}
+                    onCancelBooking={handleCancelBooking}
+                    onCopyLink={handleCopyLink}
+                  />
+                </ProtectedRoute>
               }
             />
             <Route
               path="/profesor"
               element={
-                <TeacherPanel
-                  classes={classes}
-                  slots={slots}
-                  bookings={bookings}
-                  onAddClass={handleAddClass}
-                  onDeleteClass={handleDeleteClass}
-                  onAddSlot={handleAddSlot}
-                  onDeleteSlot={handleDeleteSlot}
-                  onUpdateBookingLink={handleUpdateBookingLink}
-                  onUpdateBookingStatus={handleUpdateBookingStatus}
-                />
+                <ProtectedRoute requireTeacher>
+                  <TeacherPanel
+                    classes={classes}
+                    slots={slots}
+                    bookings={bookings}
+                    onAddClass={handleAddClass}
+                    onDeleteClass={handleDeleteClass}
+                    onAddSlot={handleAddSlot}
+                    onDeleteSlot={handleDeleteSlot}
+                    onUpdateBookingLink={handleUpdateBookingLink}
+                    onUpdateBookingStatus={handleUpdateBookingStatus}
+                  />
+                </ProtectedRoute>
               }
             />
+            <Route path="/login" element={<LoginPage onNotify={showToast} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
@@ -278,6 +369,7 @@ export default function App() {
         <BookingModal
           classItem={bookingClass}
           slots={slots}
+          defaultCurrency={currency}
           onClose={() => setBookingClass(null)}
           onConfirm={handleConfirmBooking}
         />

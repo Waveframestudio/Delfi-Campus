@@ -10,17 +10,40 @@ export function getUserTimeZone() {
   }
 }
 
-export function formatLocalDate(dateStr, style = 'long') {
-  if (!dateStr) return '';
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  if (Number.isNaN(date.getTime())) return dateStr;
+export function formatIsoDate(isoString, style = 'long') {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
 
   return date.toLocaleDateString('es-ES', {
     weekday: style === 'long' ? 'long' : 'short',
     day: 'numeric',
     month: style === 'long' ? 'long' : 'short',
   });
+}
+
+export function formatIsoTime(isoString) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+
+  return date.toLocaleTimeString('es-ES', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export function isIsoInFuture(isoString) {
+  if (!isoString) return false;
+  const date = new Date(isoString);
+  return !Number.isNaN(date.getTime()) && date.getTime() > Date.now();
+}
+
+export function localDateTimeToIso(dateStr, timeStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, min] = timeStr.split(':').map(Number);
+  return new Date(y, m - 1, d, hh, min, 0, 0).toISOString();
 }
 
 export function getTomorrowDateString() {
@@ -30,12 +53,4 @@ export function getTomorrowDateString() {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
-}
-
-export function isSlotInFuture(dateStr, timeStr) {
-  if (!dateStr || !timeStr) return false;
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const [hh, min] = timeStr.split(':').map(Number);
-  const slotDate = new Date(y, m - 1, d, hh, min, 0, 0);
-  return slotDate.getTime() > Date.now();
 }
