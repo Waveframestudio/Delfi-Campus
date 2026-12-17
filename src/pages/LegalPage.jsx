@@ -7,7 +7,7 @@ const LEGAL_CONTENT = {
     sections: [
       {
         heading: '1. Objeto del servicio',
-        body: "Delfi's Campus ofrece clases de inglés online en vivo (modalidad 1:1 y grupal) dictadas a través de Google Meet o Zoom.",
+        body: "SpeakFlow ofrece clases de inglés online en vivo (modalidad 1:1 y grupal) dictadas a través de Google Meet o Zoom.",
       },
       {
         heading: '2. Reservas y pagos',
@@ -73,7 +73,7 @@ export default function LegalPage({ type = 'terminos' }) {
           </div>
           <div>
             <h1 style={{ fontSize: '1.4rem' }}>{doc.title}</h1>
-            <p className="section-sub">Delfi&apos;s Campus · Última actualización: diciembre 2026</p>
+            <p className="section-sub">SpeakFlow · Última actualización: diciembre 2026</p>
           </div>
         </div>
 

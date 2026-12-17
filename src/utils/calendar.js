@@ -10,7 +10,7 @@ export function getGoogleCalendarUrl(booking) {
   const safeLink = getSafeExternalUrl(booking.meeting_link);
 
   const details = [
-    `Clase de inglés en Delfi's Campus (${booking.level})`,
+    `Clase de inglés en SpeakFlow (${booking.level})`,
     `Plataforma: ${booking.platform}`,
     safeLink ? `Enlace: ${safeLink}` : '',
   ]
@@ -19,7 +19,7 @@ export function getGoogleCalendarUrl(booking) {
 
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: `Inglés: ${booking.class_title} — Delfi's Campus`,
+    text: `Inglés: ${booking.class_title} — SpeakFlow`,
     dates: `${toIcsUtc(start)}/${toIcsUtc(end)}`,
     details,
     location: safeLink || booking.platform,
@@ -36,13 +36,13 @@ export function downloadIcsFile(booking) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Delfis Campus//ES',
+    'PRODID:-//SpeakFlow//ES',
     'BEGIN:VEVENT',
-    `UID:${booking.id}@delfiscampus`,
+    `UID:${booking.id}@speakflow`,
     `DTSTAMP:${toIcsUtc(new Date())}`,
     `DTSTART:${toIcsUtc(start)}`,
     `DTEND:${toIcsUtc(end)}`,
-    `SUMMARY:Inglés: ${booking.class_title} — Delfi's Campus`,
+    `SUMMARY:Inglés: ${booking.class_title} — SpeakFlow`,
     `DESCRIPTION:Plataforma: ${booking.platform}${safeLink ? `\\nEnlace: ${safeLink}` : ''}`,
     `LOCATION:${safeLink || booking.platform}`,
     'END:VEVENT',
@@ -53,7 +53,7 @@ export function downloadIcsFile(booking) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `clase-delfis-campus-${booking.id.slice(0, 8)}.ics`;
+  a.download = `clase-speakflow-${booking.id.slice(0, 8)}.ics`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

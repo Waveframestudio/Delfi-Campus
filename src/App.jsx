@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { BookOpen, Calendar, GraduationCap, LayoutDashboard, LogIn, LogOut } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import { useAuth } from './context/useAuth';
@@ -28,6 +29,7 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(true);
   const [currency, setCurrency] = useState('USD');
   const [bookingClass, setBookingClass] = useState(null);
+  const [initialBookingStartAt, setInitialBookingStartAt] = useState('');
   const [selectedPack, setSelectedPack] = useState(null);
   const [rescheduleBooking, setRescheduleBooking] = useState(null);
   const [toast, setToast] = useState('');
@@ -573,7 +575,7 @@ export default function App() {
             <div className="brand-mark">
               <GraduationCap size={19} />
             </div>
-            <span>Delfi&apos;s Campus</span>
+            <span>SpeakFlow</span>
           </Link>
 
           <nav className="nav-pills" aria-label="Navegación principal">
@@ -643,8 +645,9 @@ export default function App() {
                   currency={currency}
                   onChangeCurrency={setCurrency}
                   loadingData={loadingData}
-                  onOpenBooking={(cls) => {
+                  onOpenBooking={(cls, preselectedStartAt = '') => {
                     setRescheduleBooking(null);
+                    setInitialBookingStartAt(preselectedStartAt);
                     setBookingClass(cls);
                   }}
                   onOpenPack={setSelectedPack}
@@ -672,8 +675,9 @@ export default function App() {
                     currency={currency}
                     onChangeCurrency={setCurrency}
                     loadingData={loadingData}
-                    onOpenBooking={(cls) => {
+                    onOpenBooking={(cls, preselectedStartAt = '') => {
                       setRescheduleBooking(null);
+                      setInitialBookingStartAt(preselectedStartAt);
                       setBookingClass(cls);
                     }}
                     onOpenPack={setSelectedPack}
@@ -735,7 +739,7 @@ export default function App() {
       <footer className="footer">
         <div className="container footer-inner">
           <span>
-            Delfi&apos;s Campus · Clases de inglés online con {teacherNameDisplay}
+            SpeakFlow · Clases de inglés online con {teacherNameDisplay}
           </span>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <Link to="/terminos">Términos</Link>
@@ -752,39 +756,55 @@ export default function App() {
         </div>
       </footer>
 
-      {bookingClass && (
-        <BookingModal
-          classItem={bookingClass}
-          rules={rules}
-          exceptions={exceptions}
-          busyIntervals={busyIntervals}
-          settings={settings}
-          studentPacks={studentPacks}
-          rescheduleBooking={rescheduleBooking}
-          defaultCurrency={currency}
-          onClose={() => {
-            setBookingClass(null);
-            setRescheduleBooking(null);
-          }}
-          onConfirm={handleConfirmBooking}
-        />
-      )}
+      <AnimatePresence>
+        {bookingClass && (
+          <BookingModal
+            classItem={bookingClass}
+            rules={rules}
+            exceptions={exceptions}
+            busyIntervals={busyIntervals}
+            settings={settings}
+            studentPacks={studentPacks}
+            rescheduleBooking={rescheduleBooking}
+            initialStartAt={initialBookingStartAt}
+            defaultCurrency={currency}
+            onClose={() => {
+              setBookingClass(null);
+              setRescheduleBooking(null);
+              setInitialBookingStartAt('');
+            }}
+            onConfirm={handleConfirmBooking}
+          />
+        )}
+      </AnimatePresence>
 
-      {selectedPack && (
-        <PackModal
-          pack={selectedPack}
-          settings={settings}
-          defaultCurrency={currency}
-          onClose={() => setSelectedPack(null)}
-          onConfirm={handleConfirmPack}
-        />
-      )}
+      <AnimatePresence>
+        {selectedPack && (
+          <PackModal
+            pack={selectedPack}
+            settings={settings}
+            defaultCurrency={currency}
+            onClose={() => setSelectedPack(null)}
+            onConfirm={handleConfirmPack}
+          />
+        )}
+      </AnimatePresence>
 
-      {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            className="toast"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

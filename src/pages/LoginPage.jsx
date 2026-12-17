@@ -30,7 +30,7 @@ export default function LoginPage({ onNotify }) {
     try {
       if (mode === 'login') {
         await signIn(email.trim(), password);
-        onNotify?.('¡Bienvenido de nuevo a Delfi\'s Campus!');
+        onNotify?.('¡Bienvenido de nuevo a SpeakFlow!');
         navigate(from, { replace: true });
       } else {
         const res = await signUp({
@@ -65,7 +65,7 @@ export default function LoginPage({ onNotify }) {
             <h1 style={{ fontSize: '1.3rem' }}>
               {mode === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}
             </h1>
-            <p className="section-sub">Accede a tus clases en Delfi&apos;s Campus</p>
+            <p className="section-sub">Accede a tus clases en SpeakFlow</p>
           </div>
         </div>
 

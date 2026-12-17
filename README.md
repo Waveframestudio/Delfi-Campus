@@ -1,4 +1,4 @@
-# Delfi's Campus
+# SpeakFlow
 
 Plataforma web integral de clases de inglés online (marca personal) construida con React 19, Vite 8 y Supabase.
 

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'motion/react';
 import {
+  BadgeCheck,
   BookOpenCheck,
   Calendar,
   CalendarPlus,
@@ -14,7 +16,6 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
-  Sparkles,
   Ticket,
   Upload,
   Users,
@@ -83,15 +84,15 @@ export default function StudentView({
     return matchCategory && matchModality && matchSearch;
   });
 
-  const availableSlotsCount = useMemo(() => {
-    if (classes.length === 0) return 0;
+  const nextAvailableSlots = useMemo(() => {
+    if (classes.length === 0) return [];
     return generateAvailableSlots({
       classItem: classes[0],
       rules,
       exceptions,
       busyIntervals,
       settings: { ...settings, booking_horizon_days: 7 },
-    }).length;
+    });
   }, [classes, rules, exceptions, busyIntervals, settings]);
 
   const upcomingBookings = bookings.filter(
@@ -114,7 +115,11 @@ export default function StudentView({
 
   if (mode === 'my-classes') {
     return (
-      <section>
+      <motion.section
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2 }}
+      >
         <div className="section-head">
           <div>
             <h2>Mis Clases</h2>
@@ -226,7 +231,7 @@ export default function StudentView({
                 <article key={booking.id} className="card">
                   <div className="booking-card" style={{ padding: 0, border: 'none' }}>
                     <div className="booking-info">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div className="meta-line">
                         <span
                           className={`badge ${
                             isCancelled
@@ -238,26 +243,19 @@ export default function StudentView({
                         >
                           {booking.status}
                         </span>
-                        <span
-                          className={`badge ${
-                            booking.payment_status === 'Pagada'
-                              ? 'badge-green'
-                              : booking.payment_status === 'En revisión'
-                                ? 'badge-amber'
-                                : 'badge-neutral'
-                          }`}
-                        >
-                          Pago: {booking.payment_status} ({booking.payment_method})
-                        </span>
-                        <span className="badge badge-indigo">{booking.level}</span>
-                        <span className="badge badge-neutral">
+                        <span>{booking.level}</span>
+                        <span>·</span>
+                        <span>{booking.platform}</span>
+                        <span>·</span>
+                        <span>
+                          Pago {booking.payment_status.toLowerCase()} ({booking.payment_method}) ·{' '}
                           {booking.payment_method === 'Pack'
-                            ? '1 crédito Pack'
+                            ? '1 crédito'
                             : formatPrice(booking.price_amount, booking.currency)}
                         </span>
                       </div>
 
-                      <h3 style={{ fontSize: '1.05rem', marginTop: 2 }}>{booking.class_title}</h3>
+                      <h3 style={{ fontSize: '1.08rem', marginTop: 2 }}>{booking.class_title}</h3>
 
                       <div className="teacher-meta">
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
@@ -444,64 +442,112 @@ export default function StudentView({
             }
           }}
         />
-      </section>
+      </motion.section>
     );
   }
 
   return (
-    <>
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2 }}
+    >
       <section className="hero">
         <div>
-          <span className="badge badge-amber">
-            <Sparkles size={13} />
-            {availableSlotsCount} horarios disponibles esta semana
-          </span>
-          <h1 className="serif">Aprende inglés a tu ritmo, hablando desde el día uno.</h1>
+          <h1 className="serif">Habla inglés con soltura, en clases diseñadas para ti.</h1>
           <p>
-            Reserva tus clases online en segundos, elige el enfoque que necesitas y conéctate directo
-            por Zoom o Google Meet sin complicaciones.
+            Sesiones 1:1 y grupos reducidos en vivo por Google Meet o Zoom. Elige tu horario en tu
+            propia zona horaria y comienza hoy.
           </p>
+
+          <div className="hero-trust">
+            <span>
+              <BadgeCheck size={15} color="var(--primary-ink)" /> Profesora certificada TEFL
+            </span>
+            <span>
+              <Clock size={15} color="var(--primary-ink)" /> {nextAvailableSlots.length} turnos libres esta semana
+            </span>
+            <span>
+              <Video size={15} color="var(--primary-ink)" /> Google Meet / Zoom
+            </span>
+          </div>
+
           <div className="hero-actions">
             <a href="#catalogo" className="btn btn-primary">
-              Explorar clases
+              Ver programas
             </a>
-            <Link to="/mis-clases" className="btn btn-secondary">
-              Mis clases ({upcomingBookings.length})
-            </Link>
             <button type="button" className="btn btn-secondary" onClick={() => setCefrOpen(true)}>
               <HelpCircle size={15} />
               ¿Cuál es mi nivel?
             </button>
           </div>
+
+          {classes.length > 0 && nextAvailableSlots.length > 0 && (
+            <div className="quick-slots-box">
+              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                Próximos horarios disponibles ({classes[0].title}):
+              </span>
+              <div className="quick-slots-row">
+                {nextAvailableSlots.slice(0, 3).map((slot) => (
+                  <button
+                    key={slot.start_at}
+                    type="button"
+                    className="quick-slot-chip"
+                    onClick={() => onOpenBooking(classes[0], slot.start_at)}
+                  >
+                    <Calendar size={13} color="var(--primary-ink)" />
+                    <span style={{ textTransform: 'capitalize' }}>
+                      {formatIsoDate(slot.start_at, 'short')}
+                    </span>
+                    <span>· {formatIsoTime(slot.start_at)} hs</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <aside className="teacher-card">
           <div className="teacher-header">
             <div className="avatar">{teacherProfile.initials}</div>
             <div>
-              <strong>{teacherProfile.name}</strong>
-              <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <strong style={{ fontSize: '1.08rem' }}>{teacherProfile.name}</strong>
+                <BadgeCheck size={16} color="var(--primary-ink)" aria-label="Perfil verificado" />
+              </div>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
                 {teacherProfile.headline}
               </div>
             </div>
           </div>
-          <p style={{ fontSize: '0.87rem', color: 'var(--ink-muted)' }}>{teacherProfile.bio}</p>
-          <div className="teacher-meta">
+          <p style={{ fontSize: '0.89rem', color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+            {teacherProfile.bio}
+          </p>
+          <div className="meta-line" style={{ paddingTop: 10, borderTop: '1px solid var(--border)' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <GraduationCap size={14} /> {teacherProfile.experience}
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Video size={14} /> {teacherProfile.platformNote}
-            </span>
+            <span>·</span>
+            <span>{teacherProfile.platformNote}</span>
           </div>
+          {classes.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%' }}
+              onClick={() => onOpenBooking(classes[0])}
+            >
+              Reservar primera clase
+            </button>
+          )}
         </aside>
       </section>
 
       <section id="catalogo">
         <div className="section-head">
           <div>
-            <h2>Catálogo de Clases</h2>
-            <p className="section-sub">Elige el programa ideal para tu nivel y reserva tu horario.</p>
+            <h2>Programas y Clases</h2>
+            <p className="section-sub">Elige el enfoque ideal para tu objetivo y nivel.</p>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <div className="nav-pills" aria-label="Seleccionar moneda">
@@ -607,9 +653,9 @@ export default function StudentView({
               const displayPrice = currency === 'ARS' ? item.price_ars : item.price_usd;
               return (
                 <article key={item.id} className="card card-hover">
-                  <div className="class-top">
+                  <div className="meta-line" style={{ justifyContent: 'space-between' }}>
                     <span className="badge badge-indigo">{item.level}</span>
-                    <span className="badge badge-neutral">{item.platform}</span>
+                    <span>{item.platform}</span>
                   </div>
 
                   <div>
@@ -636,7 +682,7 @@ export default function StudentView({
                       className="btn btn-primary btn-sm"
                       onClick={() => onOpenBooking(item)}
                     >
-                      Reservar clase
+                      Reservar
                     </button>
                   </div>
                 </article>
@@ -647,7 +693,7 @@ export default function StudentView({
       </section>
 
       {packs.length > 0 && (
-        <section style={{ marginTop: 40 }}>
+        <section style={{ marginTop: 42 }}>
           <div className="section-head">
             <div>
               <h2>Packs de Clases con Descuento</h2>
@@ -662,8 +708,8 @@ export default function StudentView({
               const displayPrice = currency === 'ARS' ? pack.price_ars : pack.price_usd;
               return (
                 <article key={pack.id} className="card card-hover" style={{ background: 'var(--surface-muted)' }}>
-                  <div className="class-top">
-                    <span className="badge badge-indigo">{pack.credits_count} créditos</span>
+                  <div className="meta-line" style={{ justifyContent: 'space-between' }}>
+                    <span>{pack.credits_count} créditos de clase</span>
                     {pack.discount_label && (
                       <span className="badge badge-amber">{pack.discount_label}</span>
                     )}
@@ -692,6 +738,6 @@ export default function StudentView({
         onClose={() => setCefrOpen(false)}
         onSelectLevelFilter={(cat) => setSelectedCategory(cat)}
       />
-    </>
+    </motion.div>
   );
 }

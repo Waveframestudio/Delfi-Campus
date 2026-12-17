@@ -10,10 +10,10 @@ const corsHeaders = {
 };
 
 const SUBJECTS: Record<string, string> = {
-  booking_confirmed: "Reserva confirmada — Delfi's Campus",
-  booking_cancelled: "Reserva cancelada — Delfi's Campus",
-  booking_rescheduled: "Clase reprogramada — Delfi's Campus",
-  payment_approved: "Pago aprobado — Delfi's Campus",
+  booking_confirmed: "Reserva confirmada — SpeakFlow",
+  booking_cancelled: "Reserva cancelada — SpeakFlow",
+  booking_rescheduled: "Clase reprogramada — SpeakFlow",
+  payment_approved: "Pago aprobado — SpeakFlow",
 };
 
 serve(async (req) => {
@@ -31,14 +31,14 @@ serve(async (req) => {
     }
 
     const { event, toEmail, studentName, classTitle, startAt } = await req.json();
-    const subject = SUBJECTS[event] || "Actualización de tu clase — Delfi's Campus";
+    const subject = SUBJECTS[event] || "Actualización de tu clase — SpeakFlow";
     const formattedDate = startAt
       ? new Date(startAt).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })
       : '';
 
     const html = `
       <div style="font-family: sans-serif; color: #2C241E; max-width: 520px; margin: 0 auto;">
-        <h2 style="color: #9A8472;">Delfi's Campus</h2>
+        <h2 style="color: #9A8472;">SpeakFlow</h2>
         <p>Hola ${studentName || 'estudiante'},</p>
         <p>Te confirmamos una actualización sobre tu clase <strong>${classTitle || 'de inglés'}</strong>${formattedDate ? ` (${formattedDate} hs ART)` : ''}.</p>
         <p>Puedes ver el enlace de videollamada, materiales y estado en la sección <strong>Mis Clases</strong>.</p>
@@ -52,7 +52,7 @@ serve(async (req) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: "Delfi's Campus <no-reply@delfiscampus.com>",
+        from: "SpeakFlow <no-reply@speakflow.app>",
         to: [toEmail],
         subject,
         html,

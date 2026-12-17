@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion } from 'motion/react';
 import {
   Calendar,
   CheckCircle2,
@@ -29,6 +30,7 @@ export default function BookingModal({
   settings,
   studentPacks = [],
   rescheduleBooking = null,
+  initialStartAt = '',
   defaultCurrency = 'USD',
   onClose,
   onConfirm,
@@ -59,7 +61,16 @@ export default function BookingModal({
 
   const dayGroups = useMemo(() => groupSlotsByLocalDay(availableSlots), [availableSlots]);
 
-  const [selectedStartAt, setSelectedStartAt] = useState(() => availableSlots[0]?.start_at || '');
+  const [selectedStartAt, setSelectedStartAt] = useState(
+    () => initialStartAt || availableSlots[0]?.start_at || ''
+  );
+  const [selectedDayKey, setSelectedDayKey] = useState(() => {
+    if (initialStartAt) {
+      const found = dayGroups.find((g) => g.items.some((s) => s.start_at === initialStartAt));
+      if (found) return found.key;
+    }
+    return dayGroups[0]?.key || '';
+  });
   const [currency, setCurrency] = useState(rescheduleBooking?.currency || defaultCurrency);
   const [paymentMethod, setPaymentMethod] = useState(() =>
     usablePacks.length > 0 ? 'Pack' : 'Transferencia'
@@ -86,6 +97,7 @@ export default function BookingModal({
     };
   }, [onClose]);
 
+  const activeDayGroup = dayGroups.find((g) => g.key === selectedDayKey) || dayGroups[0] || null;
   const selectedPrice = currency === 'ARS' ? classItem.price_ars : classItem.price_usd;
   const mpUrl = getSafeExternalUrl(settings?.mercadopago_link);
   const ppUrl = getSafeExternalUrl(settings?.paypal_link);
@@ -120,12 +132,23 @@ export default function BookingModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
+    <motion.div
+      className="modal-backdrop"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+    >
+      <motion.div
         className="modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="booking-modal-title"
+        initial={{ opacity: 0, scale: 0.97, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 10 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
@@ -154,7 +177,7 @@ export default function BookingModal({
         <form onSubmit={handleSubmit} className="stack">
           <div className="field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label>1. {isReschedule ? 'Elige el nuevo horario' : 'Elige un horario disponible'}</label>
+              <label>1. {isReschedule ? 'Elige el nuevo horario' : 'Elige día y horario'}</label>
               <span style={{ fontSize: '0.76rem', color: 'var(--ink-subtle)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Globe size={12} /> {timeZone}
               </span>
@@ -166,34 +189,54 @@ export default function BookingModal({
                 <span>No hay horarios disponibles en los próximos días. Vuelve a consultar pronto.</span>
               </div>
             ) : (
-              <div className="stack" style={{ maxHeight: 210, overflowY: 'auto', paddingRight: 4 }}>
-                {dayGroups.map((group) => (
-                  <div key={group.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <strong style={{ fontSize: '0.82rem', textTransform: 'capitalize', color: 'var(--ink-muted)' }}>
-                      {group.label}
-                    </strong>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {group.items.map((slot) => (
-                        <button
-                          key={slot.start_at}
-                          type="button"
-                          className={`slot-btn ${selectedStartAt === slot.start_at ? 'selected' : ''}`}
-                          style={{ padding: '7px 12px', minWidth: 96 }}
-                          onClick={() => setSelectedStartAt(slot.start_at)}
-                        >
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <Clock size={13} /> {formatIsoTime(slot.start_at)} hs
+              <div className="stack" style={{ gap: 10 }}>
+                <div className="day-strip" role="tablist" aria-label="Días disponibles">
+                  {dayGroups.map((group) => {
+                    const isSelected = activeDayGroup?.key === group.key;
+                    const [shortWeekday, ...rest] = group.label.split(' ');
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        className={`day-pill ${isSelected ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedDayKey(group.key);
+                          if (!group.items.some((s) => s.start_at === selectedStartAt)) {
+                            setSelectedStartAt(group.items[0]?.start_at || '');
+                          }
+                        }}
+                      >
+                        <span>{shortWeekday.slice(0, 3)}</span>
+                        <strong>{rest.join(' ')}</strong>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeDayGroup && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {activeDayGroup.items.map((slot) => (
+                      <button
+                        key={slot.start_at}
+                        type="button"
+                        className={`slot-btn ${selectedStartAt === slot.start_at ? 'selected' : ''}`}
+                        style={{ padding: '8px 13px', minWidth: 96 }}
+                        onClick={() => setSelectedStartAt(slot.start_at)}
+                      >
+                        <span style={{ fontSize: '0.86rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Clock size={13} /> {formatIsoTime(slot.start_at)} hs
+                        </span>
+                        {slot.maxCapacity > 1 && (
+                          <span style={{ fontSize: '0.72rem', color: 'var(--ink-subtle)' }}>
+                            {slot.remainingSpots} cupo{slot.remainingSpots === 1 ? '' : 's'}
                           </span>
-                          {slot.maxCapacity > 1 && (
-                            <span style={{ fontSize: '0.72rem', color: 'var(--ink-subtle)' }}>
-                              {slot.remainingSpots} cupo{slot.remainingSpots === 1 ? '' : 's'}
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
+                        )}
+                      </button>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </div>
@@ -406,7 +449,7 @@ export default function BookingModal({
             )}
           </div>
         </form>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

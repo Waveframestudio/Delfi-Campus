@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpenCheck,
   Calendar,
@@ -18,6 +19,7 @@ import {
   UserX,
   Users,
   Video,
+  X,
   XCircle,
 } from 'lucide-react';
 import { formatPrice } from '../utils/currency';
@@ -133,7 +135,8 @@ export default function TeacherPanel({
     paypal_link: settings?.paypal_link || '',
   });
 
-  // Class create/edit form & Pack form
+  // Class create/edit drawer & Pack form
+  const [classDrawerOpen, setClassDrawerOpen] = useState(false);
   const [editingClassId, setEditingClassId] = useState(null);
   const [classForm, setClassForm] = useState(EMPTY_CLASS_FORM);
   const [packForm, setPackForm] = useState(EMPTY_PACK_FORM);
@@ -296,6 +299,7 @@ export default function TeacherPanel({
       await onAddClass(payload);
     }
     setClassForm(EMPTY_CLASS_FORM);
+    setClassDrawerOpen(false);
   };
 
   const handleSubmitPack = async (e) => {
@@ -327,6 +331,13 @@ export default function TeacherPanel({
       default_link: item.default_link || '',
       description: item.description || '',
     });
+    setClassDrawerOpen(true);
+  };
+
+  const startNewClass = () => {
+    setEditingClassId(null);
+    setClassForm(EMPTY_CLASS_FORM);
+    setClassDrawerOpen(true);
   };
 
   return (
@@ -1168,142 +1179,15 @@ export default function TeacherPanel({
 
       {section === 'classes' && (
         <div className="stack">
-          <form onSubmit={handleSubmitClass} className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ fontSize: '1rem' }}>
-                {editingClassId ? 'Editando clase del catálogo' : 'Nueva clase para el catálogo'}
-              </h3>
-              {editingClassId && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setEditingClassId(null);
-                    setClassForm(EMPTY_CLASS_FORM);
-                  }}
-                >
-                  Cancelar edición
-                </button>
-              )}
-            </div>
-
-            <div className="form-grid">
-              <div className="field">
-                <label>Título de la clase</label>
-                <input
-                  className="input"
-                  placeholder="Ej. Preparación IELTS"
-                  value={classForm.title}
-                  onChange={(e) => setClassForm({ ...classForm, title: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label>Nivel</label>
-                <input
-                  className="input"
-                  placeholder="Ej. B2 - C1"
-                  value={classForm.level}
-                  onChange={(e) => setClassForm({ ...classForm, level: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Categoría</label>
-                <select
-                  className="select"
-                  value={classForm.category}
-                  onChange={(e) => setClassForm({ ...classForm, category: e.target.value })}
-                >
-                  <option value="Conversación">Conversación</option>
-                  <option value="General">General</option>
-                  <option value="Business">Business</option>
-                  <option value="Exámenes">Exámenes</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Modalidad</label>
-                <select
-                  className="select"
-                  value={classForm.modality}
-                  onChange={(e) => setClassForm({ ...classForm, modality: e.target.value })}
-                >
-                  <option value="1:1 Online">1:1 Online</option>
-                  <option value="Grupal Online">Grupal Online</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Duración (min)</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={20}
-                  max={180}
-                  value={classForm.duration_min}
-                  onChange={(e) => setClassForm({ ...classForm, duration_min: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Precio (USD)</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  value={classForm.price_usd}
-                  onChange={(e) => setClassForm({ ...classForm, price_usd: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Precio (ARS)</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={100}
-                  value={classForm.price_ars}
-                  onChange={(e) => setClassForm({ ...classForm, price_ars: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Plataforma</label>
-                <select
-                  className="select"
-                  value={classForm.platform}
-                  onChange={(e) => setClassForm({ ...classForm, platform: e.target.value })}
-                >
-                  <option value="Google Meet">Google Meet</option>
-                  <option value="Zoom">Zoom</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="field">
-              <label>Enlace predeterminado de Zoom / Google Meet</label>
-              <input
-                className="input"
-                type="url"
-                placeholder="https://meet.google.com/..."
-                value={classForm.default_link}
-                onChange={(e) => setClassForm({ ...classForm, default_link: e.target.value })}
-              />
-            </div>
-
-            <div className="field">
-              <label>Descripción</label>
-              <textarea
-                className="textarea"
-                rows={2}
-                placeholder="Describe qué van a practicar en esta clase..."
-                value={classForm.description}
-                onChange={(e) => setClassForm({ ...classForm, description: e.target.value })}
-              />
-            </div>
-
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <div>
-              <button type="submit" className="btn btn-primary">
-                {editingClassId ? <Save size={16} /> : <Plus size={16} />}
-                {editingClassId ? 'Guardar cambios' : 'Publicar clase'}
-              </button>
+              <h3 style={{ fontSize: '1.05rem' }}>Catálogo de clases ({classes.length})</h3>
+              <p className="section-sub">Crea, edita o pausa tus programas disponibles.</p>
             </div>
-          </form>
+            <button type="button" className="btn btn-primary" onClick={startNewClass}>
+              <Plus size={16} /> Nueva clase
+            </button>
+          </div>
 
           <div className="grid-3">
             {classes.map((item) => (
@@ -1508,7 +1392,7 @@ export default function TeacherPanel({
                 <label>Alias</label>
                 <input
                   className="input"
-                  placeholder="ej. delfi.campus.mp"
+                  placeholder="ej. speakflow.mp"
                   value={profileDraft.bank_alias}
                   onChange={(e) => setProfileDraft({ ...profileDraft, bank_alias: e.target.value })}
                 />
@@ -1563,6 +1447,174 @@ export default function TeacherPanel({
           </div>
         </form>
       )}
+
+      <AnimatePresence>
+        {classDrawerOpen && (
+          <motion.div
+            className="drawer-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setClassDrawerOpen(false)}
+          >
+            <motion.aside
+              className="drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={editingClassId ? 'Editar clase' : 'Nueva clase'}
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-head">
+                <div>
+                  <h2 style={{ fontSize: '1.2rem' }}>
+                    {editingClassId ? 'Editar clase' : 'Nueva clase para el catálogo'}
+                  </h2>
+                  <p className="section-sub">Configura nivel, precios en USD/ARS y enlace.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setClassDrawerOpen(false)}
+                  aria-label="Cerrar panel"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitClass} className="stack">
+                <div className="field">
+                  <label>Título de la clase</label>
+                  <input
+                    className="input"
+                    placeholder="Ej. Preparación IELTS"
+                    value={classForm.title}
+                    onChange={(e) => setClassForm({ ...classForm, title: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Nivel</label>
+                    <input
+                      className="input"
+                      placeholder="Ej. B2 - C1"
+                      value={classForm.level}
+                      onChange={(e) => setClassForm({ ...classForm, level: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Categoría</label>
+                    <select
+                      className="select"
+                      value={classForm.category}
+                      onChange={(e) => setClassForm({ ...classForm, category: e.target.value })}
+                    >
+                      <option value="Conversación">Conversación</option>
+                      <option value="General">General</option>
+                      <option value="Business">Business</option>
+                      <option value="Exámenes">Exámenes</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Modalidad</label>
+                    <select
+                      className="select"
+                      value={classForm.modality}
+                      onChange={(e) => setClassForm({ ...classForm, modality: e.target.value })}
+                    >
+                      <option value="1:1 Online">1:1 Online</option>
+                      <option value="Grupal Online">Grupal Online</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Duración (min)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={20}
+                      max={180}
+                      value={classForm.duration_min}
+                      onChange={(e) => setClassForm({ ...classForm, duration_min: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Precio (USD)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={classForm.price_usd}
+                      onChange={(e) => setClassForm({ ...classForm, price_usd: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Precio (ARS)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      min={100}
+                      value={classForm.price_ars}
+                      onChange={(e) => setClassForm({ ...classForm, price_ars: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Plataforma</label>
+                    <select
+                      className="select"
+                      value={classForm.platform}
+                      onChange={(e) => setClassForm({ ...classForm, platform: e.target.value })}
+                    >
+                      <option value="Google Meet">Google Meet</option>
+                      <option value="Zoom">Zoom</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label>Enlace predeterminado de Zoom / Google Meet</label>
+                  <input
+                    className="input"
+                    type="url"
+                    placeholder="https://meet.google.com/..."
+                    value={classForm.default_link}
+                    onChange={(e) => setClassForm({ ...classForm, default_link: e.target.value })}
+                  />
+                </div>
+
+                <div className="field">
+                  <label>Descripción</label>
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    placeholder="Describe qué van a practicar en esta clase..."
+                    value={classForm.description}
+                    onChange={(e) => setClassForm({ ...classForm, description: e.target.value })}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setClassDrawerOpen(false)}
+                  >
+                    Cancelar
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    {editingClassId ? <Save size={16} /> : <Plus size={16} />}
+                    {editingClassId ? 'Guardar cambios' : 'Publicar clase'}
+                  </button>
+                </div>
+              </form>
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <ConfirmModal
         open={Boolean(confirmToggleClass)}

@@ -22,7 +22,7 @@ export default function ProtectedRoute({ children, requireTeacher = false }) {
     return (
       <div className="empty-state">
         <strong>Acceso restringido</strong>
-        <span>Esta sección es exclusiva para la profesora de Delfi&apos;s Campus.</span>
+        <span>Esta sección es exclusiva para la profesora de SpeakFlow.</span>
       </div>
     );
   }
