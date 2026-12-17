@@ -303,7 +303,14 @@ export default function StudentView({
                           </label>
                         )}
 
-                      {!isCancelled && isFuture && safeMeetingUrl && (
+                      {!isCancelled && isFuture && booking.platform === 'Aula SpeakFlow' && (
+                        <Link to={`/aula/${booking.id}`} className="btn btn-success btn-sm">
+                          <Video size={15} />
+                          Entrar al Aula SpeakFlow
+                        </Link>
+                      )}
+
+                      {!isCancelled && isFuture && booking.platform !== 'Aula SpeakFlow' && safeMeetingUrl && (
                         <>
                           <a
                             href={safeMeetingUrl}

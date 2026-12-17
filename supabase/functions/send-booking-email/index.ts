@@ -1,3 +1,4 @@
+// @ts-nocheck
 // Supabase Edge Function: send-booking-email
 // Desplegar con: supabase functions deploy send-booking-email
 // Configurar secreto: supabase secrets set RESEND_API_KEY=re_xxxx

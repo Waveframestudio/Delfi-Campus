@@ -1,8 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookOpen,
   BookOpenCheck,
   Calendar,
+  CalendarClock,
   CalendarOff,
   Check,
   Clock,
@@ -11,10 +14,13 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  Home,
   Link2,
   Plus,
   RefreshCw,
   Save,
+  Settings,
+  Ticket,
   Trash2,
   UserX,
   Users,
@@ -27,6 +33,7 @@ import {
   formatIsoDate,
   formatIsoTime,
   getTomorrowDateString,
+  isIsoInFuture,
 } from '../utils/dateTime';
 import { DAY_NAMES_ES } from '../utils/scheduleEngine';
 import { getSignedProofUrl } from '../utils/storage';
@@ -42,8 +49,8 @@ const EMPTY_CLASS_FORM = {
   price_ars: 22000,
   modality: '1:1 Online',
   capacity: 1,
-  platform: 'Google Meet',
-  default_link: 'https://meet.google.com/',
+  platform: 'Aula SpeakFlow',
+  default_link: '',
   description: '',
 };
 
@@ -55,6 +62,9 @@ const EMPTY_PACK_FORM = {
   discount_label: '10% OFF',
   description: '',
 };
+
+// Orden de semana empezando por Lunes (1..6, 0)
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 export default function TeacherPanel({
   classes,
@@ -87,28 +97,26 @@ export default function TeacherPanel({
   onUpdateStudentProfile,
   onNotify,
 }) {
-  const [section, setSection] = useState('bookings');
+  const [section, setSection] = useState('overview');
 
-  // Booking filters & expandable feedback
-  const [statusFilter, setStatusFilter] = useState('Todas');
+  // Clases agendadas filters & feedback
+  const [bookingTab, setBookingTab] = useState('upcoming'); // 'upcoming' | 'pending_pay' | 'history' | 'cancelled'
   const [bookingSearch, setBookingSearch] = useState('');
   const [expandedBookingId, setExpandedBookingId] = useState(null);
   const [feedbackDrafts, setFeedbackDrafts] = useState({});
   const [materialDrafts, setMaterialDrafts] = useState({});
 
-  // Weekly rule form
+  // Agenda semanal & bloqueos
   const [ruleDay, setRuleDay] = useState(1);
   const [ruleStart, setRuleStart] = useState('09:00');
   const [ruleEnd, setRuleEnd] = useState('13:00');
-
-  // Exception / block form
   const [exDate, setExDate] = useState(getTomorrowDateString);
   const [exFullDay, setExFullDay] = useState(true);
   const [exStart, setExStart] = useState('14:00');
   const [exEnd, setExEnd] = useState('18:00');
   const [exReason, setExReason] = useState('');
 
-  // Settings form
+  // Configuración (reglas + perfil + cobros)
   const [settingsDraft, setSettingsDraft] = useState({
     timezone: settings?.timezone || 'America/Argentina/Buenos_Aires',
     min_booking_notice_hours: settings?.min_booking_notice_hours ?? 2,
@@ -117,7 +125,6 @@ export default function TeacherPanel({
     slot_interval_min: settings?.slot_interval_min ?? 60,
   });
 
-  // Public profile & payment settings form
   const [profileDraft, setProfileDraft] = useState({
     teacher_name: settings?.teacher_name || 'Delfina',
     teacher_initials: settings?.teacher_initials || 'DC',
@@ -126,7 +133,7 @@ export default function TeacherPanel({
       settings?.teacher_bio ||
       'Clases dinámicas y 100% enfocadas en que hables con confianza desde la primera sesión.',
     teacher_experience: settings?.teacher_experience || '+6 años de experiencia',
-    teacher_platform_note: settings?.teacher_platform_note || 'Clases en vivo por Google Meet o Zoom',
+    teacher_platform_note: settings?.teacher_platform_note || 'Clases en vivo por Aula SpeakFlow, Meet o Zoom',
     bank_holder: settings?.bank_holder || 'Delfina',
     bank_alias: settings?.bank_alias || '',
     bank_cbu: settings?.bank_cbu || '',
@@ -135,19 +142,17 @@ export default function TeacherPanel({
     paypal_link: settings?.paypal_link || '',
   });
 
-  // Class create/edit drawer & Pack form
+  // Programas drawer & Packs
   const [classDrawerOpen, setClassDrawerOpen] = useState(false);
   const [editingClassId, setEditingClassId] = useState(null);
   const [classForm, setClassForm] = useState(EMPTY_CLASS_FORM);
   const [packForm, setPackForm] = useState(EMPTY_PACK_FORM);
 
-  // Student CRM drafts
   const [studentDrafts, setStudentDrafts] = useState({});
   const [linkDrafts, setLinkDrafts] = useState({});
   const [confirmToggleClass, setConfirmToggleClass] = useState(null);
   const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
 
-  // Real financial & teaching metrics (current month)
   const [currentPeriod] = useState(() => {
     const d = new Date();
     return { month: d.getMonth(), year: d.getFullYear() };
@@ -157,6 +162,7 @@ export default function TeacherPanel({
     return d.getMonth() === currentPeriod.month && d.getFullYear() === currentPeriod.year;
   };
 
+  // Métricas reales
   const paidBookingsThisMonth = bookings.filter(
     (b) => b.payment_status === 'Pagada' && b.status !== 'Cancelada' && isCurrentMonth(b.created_at)
   );
@@ -196,19 +202,39 @@ export default function TeacherPanel({
   const attendanceRate =
     attendanceDenom > 0 ? `${Math.round((completedMonthCount / attendanceDenom) * 100)}%` : '—';
 
-  const filteredBookings = bookings.filter((b) => {
-    const matchStatus = statusFilter === 'Todas' || b.status === statusFilter;
+  // Listas de reservas
+  const upcomingBookings = bookings
+    .filter((b) => b.status !== 'Cancelada' && b.status !== 'Completada' && isIsoInFuture(b.start_at))
+    .sort((a, b) => a.start_at.localeCompare(b.start_at));
+  const pendingPaymentBookings = bookings.filter(
+    (b) => b.status !== 'Cancelada' && ['En revisión', 'Pendiente'].includes(b.payment_status)
+  );
+  const historyBookings = bookings.filter(
+    (b) =>
+      b.status === 'Completada' ||
+      b.status === 'No asistió' ||
+      (b.status !== 'Cancelada' && !isIsoInFuture(b.start_at))
+  );
+  const cancelledBookings = bookings.filter((b) => b.status === 'Cancelada');
+
+  const tabBookings =
+    bookingTab === 'upcoming'
+      ? upcomingBookings
+      : bookingTab === 'pending_pay'
+        ? pendingPaymentBookings
+        : bookingTab === 'history'
+          ? historyBookings
+          : cancelledBookings;
+
+  const filteredBookings = tabBookings.filter((b) => {
     const q = bookingSearch.trim().toLowerCase();
+    if (!q) return true;
     const sName = (b.profiles?.full_name || '').toLowerCase();
     const sEmail = (b.profiles?.email || '').toLowerCase();
-    const matchSearch =
-      !q ||
-      sName.includes(q) ||
-      sEmail.includes(q) ||
-      b.class_title.toLowerCase().includes(q);
-    return matchStatus && matchSearch;
+    return sName.includes(q) || sEmail.includes(q) || b.class_title.toLowerCase().includes(q);
   });
 
+  const nextClass = upcomingBookings[0] || null;
   const bookingToCancel = bookings.find((b) => b.id === confirmCancelBookingId);
 
   const handleOpenProof = async (path) => {
@@ -244,7 +270,7 @@ export default function TeacherPanel({
     setExReason('');
   };
 
-  const handleSaveSettings = async (e) => {
+  const handleSaveAllConfig = async (e) => {
     e.preventDefault();
     await onUpdateSettings({
       timezone: settingsDraft.timezone,
@@ -252,12 +278,6 @@ export default function TeacherPanel({
       min_cancel_notice_hours: Number(settingsDraft.min_cancel_notice_hours),
       booking_horizon_days: Number(settingsDraft.booking_horizon_days),
       slot_interval_min: Number(settingsDraft.slot_interval_min),
-    });
-  };
-
-  const handleSavePublicProfile = async (e) => {
-    e.preventDefault();
-    await onUpdateSettings({
       teacher_name: profileDraft.teacher_name.trim(),
       teacher_initials: profileDraft.teacher_initials.trim().slice(0, 3).toUpperCase(),
       teacher_headline: profileDraft.teacher_headline.trim(),
@@ -286,7 +306,8 @@ export default function TeacherPanel({
       modality: classForm.modality,
       capacity: classForm.modality === 'Grupal Online' ? 4 : 1,
       platform: classForm.platform,
-      default_link: getSafeExternalUrl(classForm.default_link),
+      default_link:
+        classForm.platform === 'Aula SpeakFlow' ? '' : getSafeExternalUrl(classForm.default_link),
       description:
         classForm.description.trim() ||
         'Clase personalizada en vivo con práctica guiada y material de apoyo.',
@@ -340,757 +361,782 @@ export default function TeacherPanel({
     setClassDrawerOpen(true);
   };
 
-  return (
-    <section>
-      <div className="section-head">
-        <div>
-          <h2>Panel de Profesora</h2>
-          <p className="section-sub">
-            Administra reservas, pagos, packs, agenda semanal, clases, alumnos y cobros.
-          </p>
-        </div>
-      </div>
+  const renderBookingCard = (booking) => {
+    const draft = linkDrafts[booking.id] ?? booking.meeting_link ?? '';
+    const safeMeetingUrl = getSafeExternalUrl(booking.meeting_link);
+    const studentName = booking.profiles?.full_name || 'Alumno';
+    const studentEmail = booking.profiles?.email || '';
+    const isExpanded = expandedBookingId === booking.id;
+    const fbDraft = feedbackDrafts[booking.id] ?? {
+      teacher_feedback: booking.teacher_feedback || '',
+      homework: booking.homework || '',
+    };
+    const matDraft = materialDrafts[booking.id] ?? {
+      title: '',
+      url: '',
+      material_type: 'link',
+    };
+    const materials = booking.class_materials || [];
 
-      <div className="grid-4">
-        <div className="stat-card">
-          <span className="stat-label">Cobrado este mes</span>
-          <span className="stat-value" style={{ fontSize: '1.25rem' }}>
-            ${revenueUsdMonth} USD · ${revenueArsMonth.toLocaleString('es-AR')} ARS
-          </span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-label">Pagos por revisar</span>
-          <span className="stat-value">{pendingReviewsCount}</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-label">Clases dictadas (mes)</span>
-          <span className="stat-value">{completedMonthCount}</span>
-        </div>
-        <div className="stat-card">
-          <span className="stat-label">Tasa de asistencia</span>
-          <span className="stat-value">{attendanceRate}</span>
-        </div>
-      </div>
-
-      <div className="filter-row" style={{ marginBottom: 20 }}>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'bookings' ? 'active' : ''}`}
-          onClick={() => setSection('bookings')}
-        >
-          Reservas ({bookings.length})
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'packs' ? 'active' : ''}`}
-          onClick={() => setSection('packs')}
-        >
-          Pagos y Packs ({studentPacks.length})
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'schedule' ? 'active' : ''}`}
-          onClick={() => setSection('schedule')}
-        >
-          Agenda y bloqueos ({rules.length})
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'classes' ? 'active' : ''}`}
-          onClick={() => setSection('classes')}
-        >
-          Catálogo ({classes.length})
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'students' ? 'active' : ''}`}
-          onClick={() => setSection('students')}
-        >
-          Alumnos ({students.length})
-        </button>
-        <button
-          type="button"
-          className={`filter-chip ${section === 'profile' ? 'active' : ''}`}
-          onClick={() => setSection('profile')}
-        >
-          Perfil y cobros
-        </button>
-      </div>
-
-      {section === 'bookings' && (
-        <div className="stack">
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-            <div className="filter-row">
-              {['Todas', 'Confirmada', 'Completada', 'No asistió', 'Cancelada'].map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={`filter-chip ${statusFilter === st ? 'active' : ''}`}
-                  onClick={() => setStatusFilter(st)}
-                >
-                  {st}
-                </button>
-              ))}
+    return (
+      <article key={booking.id} className="card">
+        <div className="booking-card" style={{ padding: 0, border: 'none' }}>
+          <div className="booking-info">
+            <div className="meta-line">
+              <span
+                className={`badge ${
+                  booking.status === 'Cancelada' || booking.status === 'No asistió'
+                    ? 'badge-red'
+                    : booking.status === 'Confirmada' || booking.status === 'Completada'
+                      ? 'badge-green'
+                      : 'badge-amber'
+                }`}
+              >
+                {booking.status}
+              </span>
+              <strong>{booking.class_title}</strong>
+              <span>·</span>
+              <span>
+                {booking.payment_method === 'Pack'
+                  ? '1 crédito Pack'
+                  : formatPrice(booking.price_amount, booking.currency)}
+              </span>
+              <span>·</span>
+              <span>
+                Pago {booking.payment_status.toLowerCase()} ({booking.payment_method})
+              </span>
             </div>
-            <input
-              className="input"
-              style={{ maxWidth: 260 }}
-              type="search"
-              placeholder="Buscar alumno o clase..."
-              value={bookingSearch}
-              onChange={(e) => setBookingSearch(e.target.value)}
-            />
+
+            <div className="teacher-meta" style={{ marginTop: 2 }}>
+              <strong>{studentName}</strong>
+              {studentEmail && <span>({studentEmail})</span>}
+              <span style={{ textTransform: 'capitalize' }}>
+                · {formatIsoDate(booking.start_at, 'short')} · {formatIsoTime(booking.start_at)} hs
+              </span>
+            </div>
+
+            {booking.student_notes && (
+              <p style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
+                Objetivo: “{booking.student_notes}”
+              </p>
+            )}
           </div>
 
-          {filteredBookings.length === 0 ? (
-            <div className="empty-state">
-              <Calendar size={26} />
-              <strong>No hay reservas para mostrar</strong>
-              <span>Prueba cambiando los filtros o espera nuevas reservas de alumnos.</span>
+          <div className="booking-actions">
+            {booking.platform === 'Aula SpeakFlow' && booking.status !== 'Cancelada' && (
+              <Link to={`/aula/${booking.id}`} className="btn btn-success btn-sm">
+                <Video size={14} /> Entrar al Aula
+              </Link>
+            )}
+
+            {booking.proof_path && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => handleOpenProof(booking.proof_path)}
+              >
+                <Eye size={14} /> Comprobante
+              </button>
+            )}
+
+            {booking.payment_status !== 'Pagada' && booking.status !== 'Cancelada' && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onUpdateBookingPaymentStatus(booking.id, 'Pagada')}
+              >
+                <CreditCard size={14} /> Aprobar pago
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setExpandedBookingId(isExpanded ? null : booking.id)}
+            >
+              <BookOpenCheck size={14} />
+              {isExpanded ? 'Ocultar' : 'Feedback'}
+            </button>
+
+            {booking.status !== 'Completada' && booking.status !== 'Cancelada' && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onOpenReschedule(booking)}
+                >
+                  <RefreshCw size={14} /> Reprogramar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onUpdateBookingStatus(booking.id, 'Completada')}
+                >
+                  <Check size={14} /> Dictada
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onUpdateBookingStatus(booking.id, 'No asistió')}
+                >
+                  <UserX size={14} /> Ausente
+                </button>
+              </>
+            )}
+
+            {booking.status !== 'Cancelada' && (
+              <button
+                type="button"
+                className="btn btn-danger-ghost btn-sm"
+                onClick={() => setConfirmCancelBookingId(booking.id)}
+              >
+                Cancelar
+              </button>
+            )}
+          </div>
+        </div>
+
+        {booking.platform !== 'Aula SpeakFlow' && (
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              paddingTop: 12,
+              borderTop: '1px solid var(--border)',
+            }}
+          >
+            <Link2 size={15} color="var(--primary-ink)" />
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 220 }}
+              type="url"
+              placeholder="https://meet.google.com/... o https://zoom.us/j/..."
+              value={draft}
+              onChange={(e) =>
+                setLinkDrafts((prev) => ({ ...prev, [booking.id]: e.target.value }))
+              }
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onUpdateBookingLink(booking.id, draft)}
+            >
+              Guardar enlace
+            </button>
+            {safeMeetingUrl && (
+              <a
+                href={safeMeetingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                <Video size={14} /> Abrir {booking.platform} <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
+        )}
+
+        {isExpanded && (
+          <div
+            style={{
+              background: 'var(--surface-muted)',
+              padding: 14,
+              borderRadius: 'var(--radius-sm)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div className="form-grid">
+              <div className="field">
+                <label>Feedback post-clase</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  placeholder="Puntos fuertes, vocabulario nuevo, pronunciación..."
+                  value={fbDraft.teacher_feedback}
+                  onChange={(e) =>
+                    setFeedbackDrafts((prev) => ({
+                      ...prev,
+                      [booking.id]: { ...fbDraft, teacher_feedback: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+              <div className="field">
+                <label>Tarea (Homework)</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  placeholder="Ej. Leer artículo y preparar 5 preguntas..."
+                  value={fbDraft.homework}
+                  onChange={(e) =>
+                    setFeedbackDrafts((prev) => ({
+                      ...prev,
+                      [booking.id]: { ...fbDraft, homework: e.target.value },
+                    }))
+                  }
+                />
+              </div>
             </div>
-          ) : (
-            filteredBookings.map((booking) => {
-              const draft = linkDrafts[booking.id] ?? booking.meeting_link ?? '';
-              const safeMeetingUrl = getSafeExternalUrl(booking.meeting_link);
-              const studentName = booking.profiles?.full_name || 'Alumno';
-              const studentEmail = booking.profiles?.email || '';
-              const isExpanded = expandedBookingId === booking.id;
-              const fbDraft = feedbackDrafts[booking.id] ?? {
-                teacher_feedback: booking.teacher_feedback || '',
-                homework: booking.homework || '',
-              };
-              const matDraft = materialDrafts[booking.id] ?? {
-                title: '',
-                url: '',
-                material_type: 'link',
-              };
-              const materials = booking.class_materials || [];
+            <div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onUpdateBookingFeedback(booking.id, fbDraft)}
+              >
+                <Save size={14} /> Guardar feedback y tarea
+              </button>
+            </div>
 
-              return (
-                <article key={booking.id} className="card">
-                  <div className="booking-card" style={{ padding: 0, border: 'none' }}>
-                    <div className="booking-info">
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span
-                          className={`badge ${
-                            booking.status === 'Cancelada' || booking.status === 'No asistió'
-                              ? 'badge-red'
-                              : booking.status === 'Confirmada' || booking.status === 'Completada'
-                                ? 'badge-green'
-                                : 'badge-amber'
-                          }`}
-                        >
-                          {booking.status}
-                        </span>
-                        <span
-                          className={`badge ${
-                            booking.payment_status === 'Pagada'
-                              ? 'badge-green'
-                              : booking.payment_status === 'En revisión'
-                                ? 'badge-amber'
-                                : 'badge-neutral'
-                          }`}
-                        >
-                          {booking.payment_status} ({booking.payment_method})
-                        </span>
-                        <span className="badge badge-indigo">{booking.class_title}</span>
-                        <span className="badge badge-neutral">
-                          {booking.payment_method === 'Pack'
-                            ? '1 crédito Pack'
-                            : formatPrice(booking.price_amount, booking.currency)}
-                        </span>
-                      </div>
-
-                      <div className="teacher-meta">
-                        <strong>{studentName}</strong>
-                        {studentEmail && <span>({studentEmail})</span>}
-                        <span style={{ textTransform: 'capitalize' }}>
-                          {formatIsoDate(booking.start_at, 'short')} · {formatIsoTime(booking.start_at)} hs
-                        </span>
-                      </div>
-                      {booking.student_notes && (
-                        <p style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
-                          Nota del alumno: “{booking.student_notes}”
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="booking-actions">
-                      {booking.proof_path && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleOpenProof(booking.proof_path)}
-                        >
-                          <Eye size={14} /> Comprobante
-                        </button>
-                      )}
-
-                      {booking.payment_status !== 'Pagada' && booking.status !== 'Cancelada' && (
-                        <button
-                          type="button"
-                          className="btn btn-success btn-sm"
-                          onClick={() => onUpdateBookingPaymentStatus(booking.id, 'Pagada')}
-                        >
-                          <CreditCard size={14} /> Aprobar pago
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setExpandedBookingId(isExpanded ? null : booking.id)}
-                      >
-                        <BookOpenCheck size={14} />
-                        {isExpanded ? 'Ocultar' : 'Feedback y material'}
-                      </button>
-
-                      {booking.status !== 'Completada' && booking.status !== 'Cancelada' && (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => onOpenReschedule(booking)}
-                          >
-                            <RefreshCw size={14} /> Reprogramar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-success btn-sm"
-                            onClick={() => onUpdateBookingStatus(booking.id, 'Completada')}
-                          >
-                            <Check size={14} /> Completada
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => onUpdateBookingStatus(booking.id, 'No asistió')}
-                          >
-                            <UserX size={14} /> No asistió
-                          </button>
-                        </>
-                      )}
-                      {booking.status !== 'Cancelada' && (
-                        <button
-                          type="button"
-                          className="btn btn-danger-ghost btn-sm"
-                          onClick={() => setConfirmCancelBookingId(booking.id)}
-                        >
-                          Cancelar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      paddingTop: 12,
-                      borderTop: '1px solid var(--border)',
-                    }}
-                  >
-                    <Link2 size={15} color="var(--primary-ink)" />
-                    <input
-                      className="input"
-                      style={{ flex: 1, minWidth: 220 }}
-                      type="url"
-                      placeholder="https://meet.google.com/... o https://zoom.us/j/..."
-                      value={draft}
-                      onChange={(e) =>
-                        setLinkDrafts((prev) => ({ ...prev, [booking.id]: e.target.value }))
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onUpdateBookingLink(booking.id, draft)}
-                    >
-                      Guardar enlace
-                    </button>
-                    {safeMeetingUrl && (
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+              <strong style={{ fontSize: '0.84rem' }}>Materiales adjuntos ({materials.length})</strong>
+              {materials.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '8px 0' }}>
+                  {materials.map((mat) => (
+                    <div key={mat.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <a
-                        href={safeMeetingUrl}
+                        href={getSafeExternalUrl(mat.url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-secondary btn-sm"
                       >
-                        <Video size={14} /> Abrir <ExternalLink size={12} />
+                        <FileText size={13} /> {mat.title}
                       </a>
-                    )}
-                  </div>
-
-                  {isExpanded && (
-                    <div
-                      style={{
-                        background: 'var(--surface-muted)',
-                        padding: 14,
-                        borderRadius: 'var(--radius-sm)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 12,
-                      }}
-                    >
-                      <div className="form-grid">
-                        <div className="field">
-                          <label>Feedback post-clase</label>
-                          <textarea
-                            className="textarea"
-                            rows={2}
-                            placeholder="Puntos fuertes, vocabulario nuevo, pronunciación..."
-                            value={fbDraft.teacher_feedback}
-                            onChange={(e) =>
-                              setFeedbackDrafts((prev) => ({
-                                ...prev,
-                                [booking.id]: { ...fbDraft, teacher_feedback: e.target.value },
-                              }))
-                            }
-                          />
-                        </div>
-                        <div className="field">
-                          <label>Tarea (Homework)</label>
-                          <textarea
-                            className="textarea"
-                            rows={2}
-                            placeholder="Ej. Leer artículo y preparar 5 preguntas..."
-                            value={fbDraft.homework}
-                            onChange={(e) =>
-                              setFeedbackDrafts((prev) => ({
-                                ...prev,
-                                [booking.id]: { ...fbDraft, homework: e.target.value },
-                              }))
-                            }
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => onUpdateBookingFeedback(booking.id, fbDraft)}
-                        >
-                          <Save size={14} /> Guardar feedback y tarea
-                        </button>
-                      </div>
-
-                      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-                        <strong style={{ fontSize: '0.84rem' }}>Materiales adjuntos ({materials.length})</strong>
-                        {materials.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '8px 0' }}>
-                            {materials.map((mat) => (
-                              <div key={mat.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <a
-                                  href={getSafeExternalUrl(mat.url)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="btn btn-secondary btn-sm"
-                                >
-                                  <FileText size={13} /> {mat.title}
-                                </a>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger-ghost btn-sm"
-                                  style={{ padding: 4 }}
-                                  onClick={() => onDeleteMaterial(mat.id)}
-                                  aria-label="Quitar material"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div className="form-grid" style={{ alignItems: 'end', marginTop: 8 }}>
-                          <div className="field">
-                            <label>Título del material</label>
-                            <input
-                              className="input"
-                              placeholder="Ej. Guía Phrasal Verbs"
-                              value={matDraft.title}
-                              onChange={(e) =>
-                                setMaterialDrafts((prev) => ({
-                                  ...prev,
-                                  [booking.id]: { ...matDraft, title: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field">
-                            <label>URL (Drive, PDF, Notion, Video)</label>
-                            <input
-                              className="input"
-                              type="url"
-                              placeholder="https://..."
-                              value={matDraft.url}
-                              onChange={(e) =>
-                                setMaterialDrafts((prev) => ({
-                                  ...prev,
-                                  [booking.id]: { ...matDraft, url: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
-                          <div>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={async () => {
-                                if (!matDraft.title.trim() || !matDraft.url.trim()) return;
-                                await onAddMaterial(booking.id, matDraft);
-                                setMaterialDrafts((prev) => ({
-                                  ...prev,
-                                  [booking.id]: { title: '', url: '', material_type: 'link' },
-                                }));
-                              }}
-                            >
-                              <Plus size={14} /> Adjuntar material
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {section === 'packs' && (
-        <div className="stack">
-          <div className="card">
-            <h3 style={{ fontSize: '1rem' }}>Solicitudes de Packs de Clases</h3>
-            {studentPacks.length === 0 ? (
-              <p className="section-sub">Aún no hay packs adquiridos por alumnos.</p>
-            ) : (
-              <div className="stack">
-                {studentPacks.map((sp) => (
-                  <div key={sp.id} className="booking-card">
-                    <div className="booking-info">
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span
-                          className={`badge ${
-                            sp.payment_status === 'Pagada'
-                              ? 'badge-green'
-                              : sp.payment_status === 'Rechazada'
-                                ? 'badge-red'
-                                : 'badge-amber'
-                          }`}
-                        >
-                          {sp.payment_status}
-                        </span>
-                        <span className="badge badge-indigo">{sp.pack_name}</span>
-                        <span className="badge badge-neutral">
-                          {formatPrice(sp.price_amount, sp.currency)} · {sp.payment_method}
-                        </span>
-                      </div>
-                      <div className="teacher-meta">
-                        <strong>{sp.profiles?.full_name || 'Alumno'}</strong>
-                        {sp.profiles?.email && <span>({sp.profiles.email})</span>}
-                        <span>
-                          Créditos: {sp.credits_remaining}/{sp.credits_total}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="booking-actions">
-                      {sp.proof_path && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => handleOpenProof(sp.proof_path)}
-                        >
-                          <Eye size={14} /> Ver comprobante
-                        </button>
-                      )}
-                      {sp.payment_status !== 'Pagada' && (
-                        <button
-                          type="button"
-                          className="btn btn-success btn-sm"
-                          onClick={() => onUpdateStudentPackStatus(sp.id, 'Pagada')}
-                        >
-                          <Check size={14} /> Aprobar pack
-                        </button>
-                      )}
-                      {sp.payment_status !== 'Rechazada' && sp.payment_status !== 'Pagada' && (
-                        <button
-                          type="button"
-                          className="btn btn-danger-ghost btn-sm"
-                          onClick={() => onUpdateStudentPackStatus(sp.id, 'Rechazada')}
-                        >
-                          <XCircle size={14} /> Rechazar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmitPack} className="card">
-            <h3 style={{ fontSize: '1rem' }}>Crear nuevo Pack de Clases</h3>
-            <div className="form-grid">
-              <div className="field">
-                <label>Nombre del pack</label>
-                <input
-                  className="input"
-                  placeholder="Ej. Pack 10 Clases"
-                  value={packForm.name}
-                  onChange={(e) => setPackForm({ ...packForm, name: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label>Cantidad de créditos</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={2}
-                  max={50}
-                  value={packForm.credits_count}
-                  onChange={(e) => setPackForm({ ...packForm, credits_count: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Precio (USD)</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={1}
-                  value={packForm.price_usd}
-                  onChange={(e) => setPackForm({ ...packForm, price_usd: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Precio (ARS)</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={100}
-                  value={packForm.price_ars}
-                  onChange={(e) => setPackForm({ ...packForm, price_ars: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Etiqueta de descuento</label>
-                <input
-                  className="input"
-                  placeholder="Ej. 20% OFF"
-                  value={packForm.discount_label}
-                  onChange={(e) => setPackForm({ ...packForm, discount_label: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="field">
-              <label>Descripción</label>
-              <input
-                className="input"
-                placeholder="Detalle del pack..."
-                value={packForm.description}
-                onChange={(e) => setPackForm({ ...packForm, description: e.target.value })}
-              />
-            </div>
-            <div>
-              <button type="submit" className="btn btn-primary btn-sm">
-                <Plus size={15} /> Publicar pack
-              </button>
-            </div>
-          </form>
-
-          <div className="grid-3">
-            {packs.map((pk) => (
-              <article key={pk.id} className="card" style={{ opacity: pk.is_active ? 1 : 0.65 }}>
-                <div className="class-top">
-                  <span className="badge badge-indigo">{pk.credits_count} créditos</span>
-                  <button
-                    type="button"
-                    className="btn btn-danger-ghost btn-sm"
-                    onClick={() => onTogglePackActive(pk.id, !pk.is_active)}
-                  >
-                    {pk.is_active ? 'Pausar' : 'Activar'}
-                  </button>
-                </div>
-                <h3 className="class-title">{pk.name}</h3>
-                <p className="class-desc">{pk.description}</p>
-                <div className="class-meta">
-                  <span>{formatPrice(pk.price_usd, 'USD')}</span>
-                  <span>{formatPrice(pk.price_ars, 'ARS')}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {section === 'schedule' && (
-        <div className="stack">
-          <form onSubmit={handleCreateRule} className="card">
-            <h3 style={{ fontSize: '1rem' }}>Horarios semanales recurrentes</h3>
-            <p className="section-sub">
-              Define en qué días y franjas horarias das clases cada semana.
-            </p>
-            <div className="form-grid" style={{ alignItems: 'end' }}>
-              <div className="field">
-                <label htmlFor="rule-day">Día de la semana</label>
-                <select
-                  id="rule-day"
-                  className="select"
-                  value={ruleDay}
-                  onChange={(e) => setRuleDay(e.target.value)}
-                >
-                  {DAY_NAMES_ES.map((name, idx) => (
-                    <option key={name} value={idx}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="rule-start">Desde</label>
-                <input
-                  id="rule-start"
-                  className="input"
-                  type="time"
-                  value={ruleStart}
-                  onChange={(e) => setRuleStart(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="rule-end">Hasta</label>
-                <input
-                  id="rule-end"
-                  className="input"
-                  type="time"
-                  value={ruleEnd}
-                  onChange={(e) => setRuleEnd(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-                  <Plus size={16} /> Agregar franja
-                </button>
-              </div>
-            </div>
-
-            <div className="slots-grid">
-              {rules.map((rule) => (
-                <div
-                  key={rule.id}
-                  className="card"
-                  style={{
-                    padding: 12,
-                    gap: 6,
-                    opacity: rule.is_active ? 1 : 0.6,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>{DAY_NAMES_ES[rule.day_of_week]}</strong>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ padding: '3px 8px', fontSize: '0.75rem' }}
-                        onClick={() => onToggleRule(rule.id, !rule.is_active)}
-                      >
-                        {rule.is_active ? 'Pausar' : 'Activar'}
-                      </button>
                       <button
                         type="button"
                         className="btn btn-danger-ghost btn-sm"
                         style={{ padding: 4 }}
-                        onClick={() => onDeleteRule(rule.id)}
-                        aria-label="Eliminar franja"
+                        onClick={() => onDeleteMaterial(mat.id)}
+                        aria-label="Quitar material"
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
-                  </div>
-                  <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Clock size={13} /> {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)} hs
-                  </span>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </form>
-
-          <form onSubmit={handleCreateException} className="card">
-            <h3 style={{ fontSize: '1rem' }}>Bloqueos puntuales (feriados, vacaciones, ausencias)</h3>
-            <div className="form-grid" style={{ alignItems: 'end' }}>
-              <div className="field">
-                <label htmlFor="ex-date">Fecha</label>
-                <input
-                  id="ex-date"
-                  className="input"
-                  type="date"
-                  value={exDate}
-                  onChange={(e) => setExDate(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="ex-type">Tipo de bloqueo</label>
-                <select
-                  id="ex-type"
-                  className="select"
-                  value={exFullDay ? 'full' : 'partial'}
-                  onChange={(e) => setExFullDay(e.target.value === 'full')}
-                >
-                  <option value="full">Día completo</option>
-                  <option value="partial">Franja horaria</option>
-                </select>
-              </div>
-              {!exFullDay && (
-                <>
-                  <div className="field">
-                    <label htmlFor="ex-start">Desde</label>
-                    <input
-                      id="ex-start"
-                      className="input"
-                      type="time"
-                      value={exStart}
-                      onChange={(e) => setExStart(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="ex-end">Hasta</label>
-                    <input
-                      id="ex-end"
-                      className="input"
-                      type="time"
-                      value={exEnd}
-                      onChange={(e) => setExEnd(e.target.value)}
-                    />
-                  </div>
-                </>
               )}
-              <div className="field">
-                <label htmlFor="ex-reason">Motivo (opcional)</label>
-                <input
-                  id="ex-reason"
-                  className="input"
-                  placeholder="Ej. Feriado"
-                  value={exReason}
-                  onChange={(e) => setExReason(e.target.value)}
-                />
+              <div className="form-grid" style={{ alignItems: 'end', marginTop: 8 }}>
+                <div className="field">
+                  <label>Título del material</label>
+                  <input
+                    className="input"
+                    placeholder="Ej. Guía Phrasal Verbs"
+                    value={matDraft.title}
+                    onChange={(e) =>
+                      setMaterialDrafts((prev) => ({
+                        ...prev,
+                        [booking.id]: { ...matDraft, title: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>URL (Drive, PDF, Notion, Video)</label>
+                  <input
+                    className="input"
+                    type="url"
+                    placeholder="https://..."
+                    value={matDraft.url}
+                    onChange={(e) =>
+                      setMaterialDrafts((prev) => ({
+                        ...prev,
+                        [booking.id]: { ...matDraft, url: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      if (!matDraft.title.trim() || !matDraft.url.trim()) return;
+                      await onAddMaterial(booking.id, matDraft);
+                      setMaterialDrafts((prev) => ({
+                        ...prev,
+                        [booking.id]: { title: '', url: '', material_type: 'link' },
+                      }));
+                    }}
+                  >
+                    <Plus size={14} /> Adjuntar material
+                  </button>
+                </div>
               </div>
+            </div>
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  return (
+    <div className="teacher-shell">
+      <aside className="teacher-sidebar" aria-label="Menú de profesora">
+        <span className="sidebar-label">Día a día</span>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'overview' ? 'active' : ''}`}
+          onClick={() => setSection('overview')}
+        >
+          <span className="sidebar-link-main">
+            <Home size={16} /> Inicio
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'bookings' ? 'active' : ''}`}
+          onClick={() => setSection('bookings')}
+        >
+          <span className="sidebar-link-main">
+            <Calendar size={16} /> Clases agendadas
+          </span>
+          <span className="sidebar-count">{upcomingBookings.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'schedule' ? 'active' : ''}`}
+          onClick={() => setSection('schedule')}
+        >
+          <span className="sidebar-link-main">
+            <CalendarClock size={16} /> Mi Agenda
+          </span>
+        </button>
+
+        <span className="sidebar-label">Gestión</span>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'classes' ? 'active' : ''}`}
+          onClick={() => setSection('classes')}
+        >
+          <span className="sidebar-link-main">
+            <BookOpen size={16} /> Programas de clase
+          </span>
+          <span className="sidebar-count">{classes.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'students' ? 'active' : ''}`}
+          onClick={() => setSection('students')}
+        >
+          <span className="sidebar-link-main">
+            <Users size={16} /> Alumnos
+          </span>
+          <span className="sidebar-count">{students.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'packs' ? 'active' : ''}`}
+          onClick={() => setSection('packs')}
+        >
+          <span className="sidebar-link-main">
+            <Ticket size={16} /> Pagos y Packs
+          </span>
+          {pendingReviewsCount > 0 && <span className="sidebar-count">{pendingReviewsCount}</span>}
+        </button>
+        <button
+          type="button"
+          className={`sidebar-link ${section === 'settings' ? 'active' : ''}`}
+          onClick={() => setSection('settings')}
+        >
+          <span className="sidebar-link-main">
+            <Settings size={16} /> Configuración
+          </span>
+        </button>
+      </aside>
+
+      <div className="stack" style={{ gap: 20 }}>
+        {section === 'overview' && (
+          <>
+            <div className="section-head" style={{ marginBottom: 0 }}>
               <div>
-                <button type="submit" className="btn btn-secondary" style={{ width: '100%' }}>
-                  <CalendarOff size={15} /> Bloquear fecha
+                <h2>Hola, {settings?.teacher_name || 'Delfina'}</h2>
+                <p className="section-sub">Resumen operativo de tus clases, agenda y cobros del mes.</p>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={startNewClass}>
+                <Plus size={15} /> Nuevo programa
+              </button>
+            </div>
+
+            {nextClass && (
+              <div
+                className="card"
+                style={{
+                  background: 'var(--surface-muted)',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 16,
+                }}
+              >
+                <div>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--primary-ink)', textTransform: 'uppercase' }}>
+                    Próxima clase
+                  </span>
+                  <h3 style={{ fontSize: '1.15rem', marginTop: 2 }}>
+                    {nextClass.class_title} con {nextClass.profiles?.full_name || 'Alumno'}
+                  </h3>
+                  <div className="teacher-meta" style={{ marginTop: 4 }}>
+                    <span style={{ textTransform: 'capitalize' }}>
+                      {formatIsoDate(nextClass.start_at, 'long')} · {formatIsoTime(nextClass.start_at)} hs
+                    </span>
+                    <span>· {nextClass.platform}</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {nextClass.platform === 'Aula SpeakFlow' ? (
+                    <Link to={`/aula/${nextClass.id}`} className="btn btn-success">
+                      <Video size={16} /> Entrar al Aula SpeakFlow
+                    </Link>
+                  ) : (
+                    getSafeExternalUrl(nextClass.meeting_link) && (
+                      <a
+                        href={getSafeExternalUrl(nextClass.meeting_link)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-success"
+                      >
+                        <Video size={16} /> Abrir {nextClass.platform}
+                      </a>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setSection('bookings')}
+                  >
+                    Ver todas
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid-4" style={{ marginBottom: 0 }}>
+              <div className="stat-card">
+                <span className="stat-label">Cobrado este mes</span>
+                <span className="stat-value" style={{ fontSize: '1.25rem' }}>
+                  ${revenueUsdMonth} USD · ${revenueArsMonth.toLocaleString('es-AR')} ARS
+                </span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Pagos por revisar</span>
+                <span className="stat-value">{pendingReviewsCount}</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Clases dictadas (mes)</span>
+                <span className="stat-value">{completedMonthCount}</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-label">Tasa de asistencia</span>
+                <span className="stat-value">{attendanceRate}</span>
+              </div>
+            </div>
+
+            {pendingReviewsCount > 0 && (
+              <div
+                className="card"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  padding: '14px 18px',
+                }}
+              >
+                <span style={{ fontSize: '0.9rem' }}>
+                  Tienes <strong>{pendingReviewsCount}</strong> pago(s) o comprobante(s) esperando aprobación.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setBookingTab('pending_pay');
+                    setSection('bookings');
+                  }}
+                >
+                  Revisar pagos
                 </button>
               </div>
+            )}
+          </>
+        )}
+
+        {section === 'bookings' && (
+          <>
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <div>
+                <h2>Clases agendadas</h2>
+                <p className="section-sub">Gestiona tus próximos encuentros, asistencia, pagos y devoluciones.</p>
+              </div>
+              <input
+                className="input"
+                style={{ maxWidth: 260 }}
+                type="search"
+                placeholder="Buscar alumno o clase..."
+                value={bookingSearch}
+                onChange={(e) => setBookingSearch(e.target.value)}
+              />
             </div>
 
-            {exceptions.length > 0 && (
-              <div className="slots-grid">
-                {exceptions.map((ex) => (
-                  <div key={ex.id} className="card" style={{ padding: 12, gap: 6 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>{ex.exception_date}</strong>
+            <div className="tabs-underline" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                className={`tab-underline ${bookingTab === 'upcoming' ? 'active' : ''}`}
+                onClick={() => setBookingTab('upcoming')}
+              >
+                Próximas ({upcomingBookings.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className={`tab-underline ${bookingTab === 'pending_pay' ? 'active' : ''}`}
+                onClick={() => setBookingTab('pending_pay')}
+              >
+                Por cobrar ({pendingPaymentBookings.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className={`tab-underline ${bookingTab === 'history' ? 'active' : ''}`}
+                onClick={() => setBookingTab('history')}
+              >
+                Historial ({historyBookings.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className={`tab-underline ${bookingTab === 'cancelled' ? 'active' : ''}`}
+                onClick={() => setBookingTab('cancelled')}
+              >
+                Canceladas ({cancelledBookings.length})
+              </button>
+            </div>
+
+            {filteredBookings.length === 0 ? (
+              <div className="empty-state">
+                <Calendar size={26} />
+                <strong>No hay clases en esta vista</strong>
+                <span>Cambia de pestaña o espera nuevas reservas de alumnos.</span>
+              </div>
+            ) : (
+              <div className="stack">{filteredBookings.map(renderBookingCard)}</div>
+            )}
+          </>
+        )}
+
+        {section === 'schedule' && (
+          <>
+            <div>
+              <h2>Mi Agenda</h2>
+              <p className="section-sub">
+                Configura tus horarios semanales de clase y bloquea días de descanso o feriados.
+              </p>
+            </div>
+
+            <div className="card">
+              <h3 style={{ fontSize: '1.02rem' }}>Disponibilidad semanal</h3>
+              <div>
+                {WEEK_ORDER.map((dayIdx) => {
+                  const dayRules = rules.filter((r) => r.day_of_week === dayIdx);
+                  return (
+                    <div key={dayIdx} className="week-row">
+                      <strong style={{ minWidth: 110 }}>{DAY_NAMES_ES[dayIdx]}</strong>
+                      <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                        {dayRules.length === 0 ? (
+                          <span style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
+                            Sin horarios
+                          </span>
+                        ) : (
+                          dayRules.map((rule) => (
+                            <div
+                              key={rule.id}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '5px 10px',
+                                borderRadius: 'var(--radius-sm)',
+                                background: rule.is_active ? 'var(--primary-soft)' : 'var(--surface-muted)',
+                                border: '1px solid var(--border)',
+                                opacity: rule.is_active ? 1 : 0.6,
+                                fontSize: '0.84rem',
+                              }}
+                            >
+                              <Clock size={13} />
+                              <span>
+                                {rule.start_time.slice(0, 5)} – {rule.end_time.slice(0, 5)}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: '2px 7px', fontSize: '0.72rem' }}
+                                onClick={() => onToggleRule(rule.id, !rule.is_active)}
+                              >
+                                {rule.is_active ? 'Pausar' : 'Activar'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger-ghost btn-sm"
+                                style={{ padding: 2 }}
+                                onClick={() => onDeleteRule(rule.id)}
+                                aria-label="Eliminar franja"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={handleCreateRule}
+                className="form-grid"
+                style={{ alignItems: 'end', paddingTop: 12, borderTop: '1px solid var(--border)' }}
+              >
+                <div className="field">
+                  <label htmlFor="rule-day">Día</label>
+                  <select
+                    id="rule-day"
+                    className="select"
+                    value={ruleDay}
+                    onChange={(e) => setRuleDay(e.target.value)}
+                  >
+                    {WEEK_ORDER.map((idx) => (
+                      <option key={idx} value={idx}>
+                        {DAY_NAMES_ES[idx]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="rule-start">Desde</label>
+                  <input
+                    id="rule-start"
+                    className="input"
+                    type="time"
+                    value={ruleStart}
+                    onChange={(e) => setRuleStart(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="rule-end">Hasta</label>
+                  <input
+                    id="rule-end"
+                    className="input"
+                    type="time"
+                    value={ruleEnd}
+                    onChange={(e) => setRuleEnd(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                    <Plus size={16} /> Agregar franja
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <form onSubmit={handleCreateException} className="card">
+              <h3 style={{ fontSize: '1.02rem' }}>Feriados, vacaciones y bloqueos</h3>
+              <div className="form-grid" style={{ alignItems: 'end' }}>
+                <div className="field">
+                  <label htmlFor="ex-date">Fecha</label>
+                  <input
+                    id="ex-date"
+                    className="input"
+                    type="date"
+                    value={exDate}
+                    onChange={(e) => setExDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="ex-type">Alcance</label>
+                  <select
+                    id="ex-type"
+                    className="select"
+                    value={exFullDay ? 'full' : 'partial'}
+                    onChange={(e) => setExFullDay(e.target.value === 'full')}
+                  >
+                    <option value="full">Día completo</option>
+                    <option value="partial">Franja horaria</option>
+                  </select>
+                </div>
+                {!exFullDay && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="ex-start">Desde</label>
+                      <input
+                        id="ex-start"
+                        className="input"
+                        type="time"
+                        value={exStart}
+                        onChange={(e) => setExStart(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="ex-end">Hasta</label>
+                      <input
+                        id="ex-end"
+                        className="input"
+                        type="time"
+                        value={exEnd}
+                        onChange={(e) => setExEnd(e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
+                <div className="field">
+                  <label htmlFor="ex-reason">Motivo (opcional)</label>
+                  <input
+                    id="ex-reason"
+                    className="input"
+                    placeholder="Ej. Feriado"
+                    value={exReason}
+                    onChange={(e) => setExReason(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <button type="submit" className="btn btn-secondary" style={{ width: '100%' }}>
+                    <CalendarOff size={15} /> Bloquear fecha
+                  </button>
+                </div>
+              </div>
+
+              {exceptions.length > 0 && (
+                <div className="slots-grid">
+                  {exceptions.map((ex) => (
+                    <div
+                      key={ex.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 12px',
+                        border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--surface-muted)',
+                      }}
+                    >
+                      <div>
+                        <strong style={{ fontSize: '0.88rem' }}>{ex.exception_date}</strong>
+                        <div style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                          {ex.start_time && ex.end_time
+                            ? `${ex.start_time.slice(0, 5)} – ${ex.end_time.slice(0, 5)} hs`
+                            : 'Día completo'}
+                          {ex.reason ? ` · ${ex.reason}` : ''}
+                        </div>
+                      </div>
                       <button
                         type="button"
                         className="btn btn-danger-ghost btn-sm"
@@ -1101,107 +1147,47 @@ export default function TeacherPanel({
                         <Trash2 size={14} />
                       </button>
                     </div>
-                    <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-                      {ex.start_time && ex.end_time
-                        ? `${ex.start_time.slice(0, 5)} – ${ex.end_time.slice(0, 5)} hs`
-                        : 'Día completo'}
-                      {ex.reason ? ` · ${ex.reason}` : ''}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </form>
+                  ))}
+                </div>
+              )}
+            </form>
+          </>
+        )}
 
-          <form onSubmit={handleSaveSettings} className="card">
-            <h3 style={{ fontSize: '1rem' }}>Reglas de reserva y zona horaria base</h3>
-            <div className="form-grid" style={{ alignItems: 'end' }}>
-              <div className="field">
-                <label htmlFor="set-tz">Zona horaria de la profesora</label>
-                <input
-                  id="set-tz"
-                  className="input"
-                  value={settingsDraft.timezone}
-                  onChange={(e) => setSettingsDraft({ ...settingsDraft, timezone: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="set-book">Anticipación mín. reserva (hs)</label>
-                <input
-                  id="set-book"
-                  className="input"
-                  type="number"
-                  min={0}
-                  max={168}
-                  value={settingsDraft.min_booking_notice_hours}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, min_booking_notice_hours: e.target.value })
-                  }
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="set-cancel">Anticipación mín. cancelar/reprogramar (hs)</label>
-                <input
-                  id="set-cancel"
-                  className="input"
-                  type="number"
-                  min={0}
-                  max={168}
-                  value={settingsDraft.min_cancel_notice_hours}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, min_cancel_notice_hours: e.target.value })
-                  }
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="set-horizon">Días visibles hacia adelante</label>
-                <input
-                  id="set-horizon"
-                  className="input"
-                  type="number"
-                  min={1}
-                  max={90}
-                  value={settingsDraft.booking_horizon_days}
-                  onChange={(e) =>
-                    setSettingsDraft({ ...settingsDraft, booking_horizon_days: e.target.value })
-                  }
-                />
-              </div>
+        {section === 'classes' && (
+          <>
+            <div className="section-head" style={{ marginBottom: 0 }}>
               <div>
-                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
-                  <Save size={15} /> Guardar reglas
-                </button>
+                <h2>Programas de clase</h2>
+                <p className="section-sub">
+                  Define los tipos de clases que dictas, sus tarifas en USD/ARS y la sala (Aula SpeakFlow, Meet o Zoom).
+                </p>
               </div>
+              <button type="button" className="btn btn-primary" onClick={startNewClass}>
+                <Plus size={16} /> Nuevo programa
+              </button>
             </div>
-          </form>
-        </div>
-      )}
 
-      {section === 'classes' && (
-        <div className="stack">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <h3 style={{ fontSize: '1.05rem' }}>Catálogo de clases ({classes.length})</h3>
-              <p className="section-sub">Crea, edita o pausa tus programas disponibles.</p>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={startNewClass}>
-              <Plus size={16} /> Nueva clase
-            </button>
-          </div>
-
-          <div className="grid-3">
-            {classes.map((item) => (
-              <article
-                key={item.id}
-                className="card"
-                style={{ opacity: item.is_active ? 1 : 0.65 }}
-              >
-                <div className="class-top">
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="grid-3">
+              {classes.map((item) => (
+                <article
+                  key={item.id}
+                  className="card"
+                  style={{ opacity: item.is_active ? 1 : 0.65 }}
+                >
+                  <div className="meta-line" style={{ justifyContent: 'space-between' }}>
                     <span className="badge badge-indigo">{item.level}</span>
-                    {!item.is_active && <span className="badge badge-neutral">Pausada</span>}
+                    <span>{item.platform}</span>
                   </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <h3 className="class-title">{item.title}</h3>
+                  <p className="class-desc">{item.description}</p>
+                  <div className="class-meta">
+                    <span>{formatPrice(item.price_usd, 'USD')}</span>
+                    <span>{formatPrice(item.price_ars, 'ARS')}</span>
+                    <span>{item.duration_min} min</span>
+                    <span>{item.modality}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -1217,236 +1203,461 @@ export default function TeacherPanel({
                       {item.is_active ? 'Pausar' : 'Activar'}
                     </button>
                   </div>
-                </div>
-                <h3 className="class-title">{item.title}</h3>
-                <p className="class-desc">{item.description}</p>
-                <div className="class-meta">
-                  <span>{formatPrice(item.price_usd, 'USD')}</span>
-                  <span>{formatPrice(item.price_ars, 'ARS')}</span>
-                  <span>{item.duration_min} min</span>
-                  <span>{item.platform}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {section === 'students' && (
-        <div className="stack">
-          {students.length === 0 ? (
-            <div className="empty-state">
-              <Users size={26} />
-              <strong>Aún no hay alumnos registrados</strong>
-              <span>Cuando los alumnos creen su cuenta, aparecerán aquí para su seguimiento.</span>
+                </article>
+              ))}
             </div>
-          ) : (
-            students.map((st) => {
-              const stBookings = bookings.filter((b) => b.student_id === st.id);
-              const completedCount = stBookings.filter((b) => b.status === 'Completada').length;
-              const draft = studentDrafts[st.id] ?? {
-                level: st.level || 'A1',
-                teacher_notes: st.teacher_notes || '',
-              };
-              return (
-                <article key={st.id} className="card">
-                  <div className="booking-card" style={{ padding: 0, border: 'none' }}>
-                    <div className="booking-info">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <strong>{st.full_name || 'Sin nombre'}</strong>
-                        <span className="badge badge-indigo">{st.level || 'Sin nivel'}</span>
-                        <span className="badge badge-neutral">
-                          {stBookings.length} reserva{stBookings.length === 1 ? '' : 's'} ({completedCount} completadas)
-                        </span>
+          </>
+        )}
+
+        {section === 'students' && (
+          <>
+            <div>
+              <h2>Alumnos</h2>
+              <p className="section-sub">Seguimiento de nivel CEFR, historial y notas privadas.</p>
+            </div>
+            {students.length === 0 ? (
+              <div className="empty-state">
+                <Users size={26} />
+                <strong>Aún no hay alumnos registrados</strong>
+                <span>Cuando los alumnos creen su cuenta, aparecerán aquí para su seguimiento.</span>
+              </div>
+            ) : (
+              students.map((st) => {
+                const stBookings = bookings.filter((b) => b.student_id === st.id);
+                const completedCount = stBookings.filter((b) => b.status === 'Completada').length;
+                const draft = studentDrafts[st.id] ?? {
+                  level: st.level || 'A1',
+                  teacher_notes: st.teacher_notes || '',
+                };
+                return (
+                  <article key={st.id} className="card">
+                    <div className="booking-card" style={{ padding: 0, border: 'none' }}>
+                      <div className="booking-info">
+                        <div className="meta-line">
+                          <strong>{st.full_name || 'Sin nombre'}</strong>
+                          <span>·</span>
+                          <span className="badge badge-indigo">{st.level || 'Sin nivel'}</span>
+                          <span>·</span>
+                          <span>
+                            {stBookings.length} reserva{stBookings.length === 1 ? '' : 's'} ({completedCount} dictadas)
+                          </span>
+                        </div>
+                        <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{st.email}</span>
                       </div>
-                      <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{st.email}</span>
                     </div>
+                    <div className="form-grid" style={{ alignItems: 'end' }}>
+                      <div className="field">
+                        <label>Nivel CEFR asignado</label>
+                        <select
+                          className="select"
+                          value={draft.level}
+                          onChange={(e) =>
+                            setStudentDrafts((prev) => ({
+                              ...prev,
+                              [st.id]: { ...draft, level: e.target.value },
+                            }))
+                          }
+                        >
+                          <option value="A1">A1</option>
+                          <option value="A2">A2</option>
+                          <option value="B1">B1</option>
+                          <option value="B2">B2</option>
+                          <option value="C1">C1</option>
+                          <option value="C2">C2</option>
+                        </select>
+                      </div>
+                      <div className="field" style={{ gridColumn: 'span 2' }}>
+                        <label>Notas privadas de seguimiento</label>
+                        <input
+                          className="input"
+                          placeholder="Objetivos, puntos a reforzar, intereses..."
+                          value={draft.teacher_notes}
+                          onChange={(e) =>
+                            setStudentDrafts((prev) => ({
+                              ...prev,
+                              [st.id]: { ...draft, teacher_notes: e.target.value },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onUpdateStudentProfile(st.id, draft)}
+                        >
+                          <Save size={14} /> Guardar ficha
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {section === 'packs' && (
+          <>
+            <div>
+              <h2>Pagos y Packs de clases</h2>
+              <p className="section-sub">Aprueba solicitudes de packs y configura combos con descuento.</p>
+            </div>
+
+            <div className="card">
+              <h3 style={{ fontSize: '1rem' }}>Solicitudes de Packs</h3>
+              {studentPacks.length === 0 ? (
+                <p className="section-sub">Aún no hay packs adquiridos por alumnos.</p>
+              ) : (
+                <div className="stack">
+                  {studentPacks.map((sp) => (
+                    <div key={sp.id} className="booking-card">
+                      <div className="booking-info">
+                        <div className="meta-line">
+                          <span
+                            className={`badge ${
+                              sp.payment_status === 'Pagada'
+                                ? 'badge-green'
+                                : sp.payment_status === 'Rechazada'
+                                  ? 'badge-red'
+                                  : 'badge-amber'
+                            }`}
+                          >
+                            {sp.payment_status}
+                          </span>
+                          <strong>{sp.pack_name}</strong>
+                          <span>·</span>
+                          <span>
+                            {formatPrice(sp.price_amount, sp.currency)} ({sp.payment_method})
+                          </span>
+                        </div>
+                        <div className="teacher-meta">
+                          <strong>{sp.profiles?.full_name || 'Alumno'}</strong>
+                          {sp.profiles?.email && <span>({sp.profiles.email})</span>}
+                          <span>
+                            · Créditos: {sp.credits_remaining}/{sp.credits_total}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="booking-actions">
+                        {sp.proof_path && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleOpenProof(sp.proof_path)}
+                          >
+                            <Eye size={14} /> Ver comprobante
+                          </button>
+                        )}
+                        {sp.payment_status !== 'Pagada' && (
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            onClick={() => onUpdateStudentPackStatus(sp.id, 'Pagada')}
+                          >
+                            <Check size={14} /> Aprobar pack
+                          </button>
+                        )}
+                        {sp.payment_status !== 'Rechazada' && sp.payment_status !== 'Pagada' && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost btn-sm"
+                            onClick={() => onUpdateStudentPackStatus(sp.id, 'Rechazada')}
+                          >
+                            <XCircle size={14} /> Rechazar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSubmitPack} className="card">
+              <h3 style={{ fontSize: '1rem' }}>Crear nuevo Pack</h3>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Nombre</label>
+                  <input
+                    className="input"
+                    placeholder="Ej. Pack 10 Clases"
+                    value={packForm.name}
+                    onChange={(e) => setPackForm({ ...packForm, name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Créditos</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={2}
+                    max={50}
+                    value={packForm.credits_count}
+                    onChange={(e) => setPackForm({ ...packForm, credits_count: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Precio (USD)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={packForm.price_usd}
+                    onChange={(e) => setPackForm({ ...packForm, price_usd: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Precio (ARS)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={100}
+                    value={packForm.price_ars}
+                    onChange={(e) => setPackForm({ ...packForm, price_ars: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Etiqueta</label>
+                  <input
+                    className="input"
+                    placeholder="Ej. 20% OFF"
+                    value={packForm.discount_label}
+                    onChange={(e) => setPackForm({ ...packForm, discount_label: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="field">
+                <label>Descripción</label>
+                <input
+                  className="input"
+                  placeholder="Detalle del pack..."
+                  value={packForm.description}
+                  onChange={(e) => setPackForm({ ...packForm, description: e.target.value })}
+                />
+              </div>
+              <div>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  <Plus size={15} /> Publicar pack
+                </button>
+              </div>
+            </form>
+
+            <div className="grid-3">
+              {packs.map((pk) => (
+                <article key={pk.id} className="card" style={{ opacity: pk.is_active ? 1 : 0.65 }}>
+                  <div className="meta-line" style={{ justifyContent: 'space-between' }}>
+                    <span>{pk.credits_count} créditos</span>
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      onClick={() => onTogglePackActive(pk.id, !pk.is_active)}
+                    >
+                      {pk.is_active ? 'Pausar' : 'Activar'}
+                    </button>
                   </div>
-                  <div className="form-grid" style={{ alignItems: 'end' }}>
-                    <div className="field">
-                      <label>Nivel CEFR asignado</label>
-                      <select
-                        className="select"
-                        value={draft.level}
-                        onChange={(e) =>
-                          setStudentDrafts((prev) => ({
-                            ...prev,
-                            [st.id]: { ...draft, level: e.target.value },
-                          }))
-                        }
-                      >
-                        <option value="A1">A1</option>
-                        <option value="A2">A2</option>
-                        <option value="B1">B1</option>
-                        <option value="B2">B2</option>
-                        <option value="C1">C1</option>
-                        <option value="C2">C2</option>
-                      </select>
-                    </div>
-                    <div className="field" style={{ gridColumn: 'span 2' }}>
-                      <label>Notas privadas de seguimiento</label>
-                      <input
-                        className="input"
-                        placeholder="Objetivos, puntos a reforzar, intereses..."
-                        value={draft.teacher_notes}
-                        onChange={(e) =>
-                          setStudentDrafts((prev) => ({
-                            ...prev,
-                            [st.id]: { ...draft, teacher_notes: e.target.value },
-                          }))
-                        }
-                      />
-                    </div>
-                    <div>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onUpdateStudentProfile(st.id, draft)}
-                      >
-                        <Save size={14} /> Guardar ficha
-                      </button>
-                    </div>
+                  <h3 className="class-title">{pk.name}</h3>
+                  <p className="class-desc">{pk.description}</p>
+                  <div className="class-meta">
+                    <span>{formatPrice(pk.price_usd, 'USD')}</span>
+                    <span>{formatPrice(pk.price_ars, 'ARS')}</span>
                   </div>
                 </article>
-              );
-            })
-          )}
-        </div>
-      )}
+              ))}
+            </div>
+          </>
+        )}
 
-      {section === 'profile' && (
-        <form onSubmit={handleSavePublicProfile} className="card">
-          <h3 style={{ fontSize: '1rem' }}>Perfil público y configuración de cobros</h3>
-          <p className="section-sub">
-            Estos datos se muestran en la portada y al momento de pagar por Transferencia, MercadoPago o PayPal.
-          </p>
-          <div className="form-grid">
-            <div className="field">
-              <label>Nombre visible</label>
-              <input
-                className="input"
-                value={profileDraft.teacher_name}
-                onChange={(e) => setProfileDraft({ ...profileDraft, teacher_name: e.target.value })}
-                required
-              />
+        {section === 'settings' && (
+          <form onSubmit={handleSaveAllConfig} className="stack">
+            <div>
+              <h2>Configuración</h2>
+              <p className="section-sub">Tu perfil público, datos de cobro y reglas de anticipación.</p>
             </div>
-            <div className="field">
-              <label>Iniciales (avatar)</label>
-              <input
-                className="input"
-                maxLength={3}
-                value={profileDraft.teacher_initials}
-                onChange={(e) => setProfileDraft({ ...profileDraft, teacher_initials: e.target.value })}
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Título / Certificación</label>
-              <input
-                className="input"
-                value={profileDraft.teacher_headline}
-                onChange={(e) => setProfileDraft({ ...profileDraft, teacher_headline: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label>Experiencia</label>
-              <input
-                className="input"
-                value={profileDraft.teacher_experience}
-                onChange={(e) => setProfileDraft({ ...profileDraft, teacher_experience: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label>Nota de plataformas</label>
-              <input
-                className="input"
-                value={profileDraft.teacher_platform_note}
-                onChange={(e) =>
-                  setProfileDraft({ ...profileDraft, teacher_platform_note: e.target.value })
-                }
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label>Biografía</label>
-            <textarea
-              className="textarea"
-              rows={2}
-              value={profileDraft.teacher_bio}
-              onChange={(e) => setProfileDraft({ ...profileDraft, teacher_bio: e.target.value })}
-            />
-          </div>
 
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-            <strong style={{ fontSize: '0.92rem' }}>Datos de cobro (Transferencia, MercadoPago y PayPal)</strong>
-            <div className="form-grid" style={{ marginTop: 10 }}>
-              <div className="field">
-                <label>Titular de la cuenta</label>
-                <input
-                  className="input"
-                  value={profileDraft.bank_holder}
-                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_holder: e.target.value })}
-                />
+            <div className="card">
+              <h3 style={{ fontSize: '1rem' }}>Perfil público</h3>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Nombre visible</label>
+                  <input
+                    className="input"
+                    value={profileDraft.teacher_name}
+                    onChange={(e) => setProfileDraft({ ...profileDraft, teacher_name: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Iniciales (avatar)</label>
+                  <input
+                    className="input"
+                    maxLength={3}
+                    value={profileDraft.teacher_initials}
+                    onChange={(e) =>
+                      setProfileDraft({ ...profileDraft, teacher_initials: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Título / Certificación</label>
+                  <input
+                    className="input"
+                    value={profileDraft.teacher_headline}
+                    onChange={(e) =>
+                      setProfileDraft({ ...profileDraft, teacher_headline: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Experiencia</label>
+                  <input
+                    className="input"
+                    value={profileDraft.teacher_experience}
+                    onChange={(e) =>
+                      setProfileDraft({ ...profileDraft, teacher_experience: e.target.value })
+                    }
+                  />
+                </div>
               </div>
               <div className="field">
-                <label>Alias</label>
-                <input
-                  className="input"
-                  placeholder="ej. speakflow.mp"
-                  value={profileDraft.bank_alias}
-                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_alias: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>CBU / CVU</label>
-                <input
-                  className="input"
-                  placeholder="22 dígitos"
-                  value={profileDraft.bank_cbu}
-                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_cbu: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Banco / Billetera</label>
-                <input
-                  className="input"
-                  placeholder="Ej. MercadoPago / Galicia"
-                  value={profileDraft.bank_name}
-                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_name: e.target.value })}
-                />
-              </div>
-              <div className="field">
-                <label>Link de pago MercadoPago (opcional)</label>
-                <input
-                  className="input"
-                  type="url"
-                  placeholder="https://link.mercadopago.com.ar/..."
-                  value={profileDraft.mercadopago_link}
-                  onChange={(e) =>
-                    setProfileDraft({ ...profileDraft, mercadopago_link: e.target.value })
-                  }
-                />
-              </div>
-              <div className="field">
-                <label>Link de PayPal.me (opcional)</label>
-                <input
-                  className="input"
-                  type="url"
-                  placeholder="https://paypal.me/..."
-                  value={profileDraft.paypal_link}
-                  onChange={(e) => setProfileDraft({ ...profileDraft, paypal_link: e.target.value })}
+                <label>Biografía</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={profileDraft.teacher_bio}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, teacher_bio: e.target.value })}
                 />
               </div>
             </div>
-          </div>
 
-          <div>
-            <button type="submit" className="btn btn-primary">
-              <Save size={15} /> Guardar perfil y datos de cobro
-            </button>
-          </div>
-        </form>
-      )}
+            <div className="card">
+              <h3 style={{ fontSize: '1rem' }}>Datos de cobro (Transferencia, MercadoPago y PayPal)</h3>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Titular</label>
+                  <input
+                    className="input"
+                    value={profileDraft.bank_holder}
+                    onChange={(e) => setProfileDraft({ ...profileDraft, bank_holder: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Alias</label>
+                  <input
+                    className="input"
+                    placeholder="ej. speakflow.mp"
+                    value={profileDraft.bank_alias}
+                    onChange={(e) => setProfileDraft({ ...profileDraft, bank_alias: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>CBU / CVU</label>
+                  <input
+                    className="input"
+                    placeholder="22 dígitos"
+                    value={profileDraft.bank_cbu}
+                    onChange={(e) => setProfileDraft({ ...profileDraft, bank_cbu: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Banco / Billetera</label>
+                  <input
+                    className="input"
+                    placeholder="Ej. MercadoPago"
+                    value={profileDraft.bank_name}
+                    onChange={(e) => setProfileDraft({ ...profileDraft, bank_name: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Link MercadoPago (opcional)</label>
+                  <input
+                    className="input"
+                    type="url"
+                    placeholder="https://link.mercadopago.com.ar/..."
+                    value={profileDraft.mercadopago_link}
+                    onChange={(e) =>
+                      setProfileDraft({ ...profileDraft, mercadopago_link: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Link PayPal.me (opcional)</label>
+                  <input
+                    className="input"
+                    type="url"
+                    placeholder="https://paypal.me/..."
+                    value={profileDraft.paypal_link}
+                    onChange={(e) =>
+                      setProfileDraft({ ...profileDraft, paypal_link: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3 style={{ fontSize: '1rem' }}>Reglas de agenda y anticipación</h3>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Zona horaria base</label>
+                  <input
+                    className="input"
+                    value={settingsDraft.timezone}
+                    onChange={(e) => setSettingsDraft({ ...settingsDraft, timezone: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Anticipación mín. reserva (hs)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={168}
+                    value={settingsDraft.min_booking_notice_hours}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, min_booking_notice_hours: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Anticipación mín. cancelar (hs)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={168}
+                    value={settingsDraft.min_cancel_notice_hours}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, min_cancel_notice_hours: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Días visibles hacia adelante</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={90}
+                    value={settingsDraft.booking_horizon_days}
+                    onChange={(e) =>
+                      setSettingsDraft({ ...settingsDraft, booking_horizon_days: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <button type="submit" className="btn btn-primary">
+                <Save size={15} /> Guardar toda la configuración
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       <AnimatePresence>
         {classDrawerOpen && (
@@ -1462,7 +1673,7 @@ export default function TeacherPanel({
               className="drawer"
               role="dialog"
               aria-modal="true"
-              aria-label={editingClassId ? 'Editar clase' : 'Nueva clase'}
+              aria-label={editingClassId ? 'Editar programa' : 'Nuevo programa'}
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
@@ -1472,9 +1683,9 @@ export default function TeacherPanel({
               <div className="modal-head">
                 <div>
                   <h2 style={{ fontSize: '1.2rem' }}>
-                    {editingClassId ? 'Editar clase' : 'Nueva clase para el catálogo'}
+                    {editingClassId ? 'Editar programa de clase' : 'Nuevo programa de clase'}
                   </h2>
-                  <p className="section-sub">Configura nivel, precios en USD/ARS y enlace.</p>
+                  <p className="section-sub">Configura nivel, precios en USD/ARS y sala de video.</p>
                 </div>
                 <button
                   type="button"
@@ -1488,7 +1699,7 @@ export default function TeacherPanel({
 
               <form onSubmit={handleSubmitClass} className="stack">
                 <div className="field">
-                  <label>Título de la clase</label>
+                  <label>Nombre del programa</label>
                   <input
                     className="input"
                     placeholder="Ej. Preparación IELTS"
@@ -1508,7 +1719,7 @@ export default function TeacherPanel({
                     />
                   </div>
                   <div className="field">
-                    <label>Categoría</label>
+                    <label>Enfoque</label>
                     <select
                       className="select"
                       value={classForm.category}
@@ -1563,28 +1774,43 @@ export default function TeacherPanel({
                     />
                   </div>
                   <div className="field">
-                    <label>Plataforma</label>
+                    <label>Sala de videollamada</label>
                     <select
                       className="select"
                       value={classForm.platform}
                       onChange={(e) => setClassForm({ ...classForm, platform: e.target.value })}
                     >
+                      <option value="Aula SpeakFlow">Aula SpeakFlow (integrada)</option>
                       <option value="Google Meet">Google Meet</option>
                       <option value="Zoom">Zoom</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="field">
-                  <label>Enlace predeterminado de Zoom / Google Meet</label>
-                  <input
-                    className="input"
-                    type="url"
-                    placeholder="https://meet.google.com/..."
-                    value={classForm.default_link}
-                    onChange={(e) => setClassForm({ ...classForm, default_link: e.target.value })}
-                  />
-                </div>
+                {classForm.platform === 'Aula SpeakFlow' ? (
+                  <div
+                    style={{
+                      background: 'var(--surface-muted)',
+                      padding: '10px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      fontSize: '0.82rem',
+                      color: 'var(--ink-muted)',
+                    }}
+                  >
+                    Se creará una sala privada automática dentro de SpeakFlow para cada reserva.
+                  </div>
+                ) : (
+                  <div className="field">
+                    <label>Enlace predeterminado de Zoom / Google Meet</label>
+                    <input
+                      className="input"
+                      type="url"
+                      placeholder="https://meet.google.com/..."
+                      value={classForm.default_link}
+                      onChange={(e) => setClassForm({ ...classForm, default_link: e.target.value })}
+                    />
+                  </div>
+                )}
 
                 <div className="field">
                   <label>Descripción</label>
@@ -1607,7 +1833,7 @@ export default function TeacherPanel({
                   </button>
                   <button type="submit" className="btn btn-primary">
                     {editingClassId ? <Save size={16} /> : <Plus size={16} />}
-                    {editingClassId ? 'Guardar cambios' : 'Publicar clase'}
+                    {editingClassId ? 'Guardar cambios' : 'Publicar programa'}
                   </button>
                 </div>
               </form>
@@ -1620,14 +1846,14 @@ export default function TeacherPanel({
         open={Boolean(confirmToggleClass)}
         title={
           confirmToggleClass?.is_active
-            ? '¿Pausar esta clase del catálogo?'
-            : '¿Reactivar esta clase en el catálogo?'
+            ? '¿Pausar este programa?'
+            : '¿Reactivar este programa?'
         }
         description={
           confirmToggleClass
             ? confirmToggleClass.is_active
-              ? `Se ocultará "${confirmToggleClass.title}" del catálogo público. Las reservas existentes conservarán su historial.`
-              : `"${confirmToggleClass.title}" volverá a mostrarse en el catálogo público.`
+              ? `Se ocultará "${confirmToggleClass.title}" para nuevos alumnos. Las reservas existentes conservarán su historial.`
+              : `"${confirmToggleClass.title}" volverá a mostrarse para reservar.`
             : ''
         }
         confirmLabel={confirmToggleClass?.is_active ? 'Sí, pausar' : 'Sí, activar'}
@@ -1643,13 +1869,13 @@ export default function TeacherPanel({
 
       <ConfirmModal
         open={Boolean(confirmCancelBookingId)}
-        title="¿Cancelar la reserva del alumno?"
+        title="¿Cancelar la clase agendada?"
         description={
           bookingToCancel
             ? `Se cancelará la clase "${bookingToCancel.class_title}" y se liberará el cupo correspondiente.`
             : ''
         }
-        confirmLabel="Sí, cancelar reserva"
+        confirmLabel="Sí, cancelar clase"
         onCancel={() => setConfirmCancelBookingId(null)}
         onConfirm={() => {
           if (confirmCancelBookingId) {
@@ -1658,6 +1884,6 @@ export default function TeacherPanel({
           }
         }}
       />
-    </section>
+    </div>
   );
 }

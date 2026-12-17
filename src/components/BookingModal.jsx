@@ -421,6 +421,9 @@ export default function BookingModal({
               >
                 <Video size={16} color="var(--primary-ink)" />
                 <span>
+                  {classItem.platform === 'Aula SpeakFlow'
+                    ? 'Clase en vivo dentro de Aula SpeakFlow (sin apps externas). '
+                    : ''}
                   Puedes cancelar o reprogramar hasta {settings?.min_cancel_notice_hours ?? 24} hs antes del inicio.
                 </span>
               </div>

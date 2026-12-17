@@ -12,6 +12,7 @@ import PackModal from './components/PackModal';
 import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import LegalPage from './pages/LegalPage';
+import ClassroomPage from './pages/ClassroomPage';
 import { sendBookingNotification } from './utils/notifications';
 import { getSafeExternalUrl } from './utils/url';
 
@@ -144,8 +145,8 @@ export default function App() {
             payment_method: 'Transferencia',
             payment_status: 'En revisión',
             start_at: sampleStart,
-            platform: 'Google Meet',
-            meeting_link: 'https://meet.google.com/abc-defg-hij',
+            platform: 'Aula SpeakFlow',
+            meeting_link: '',
             status: 'Confirmada',
             student_notes: 'Quiero practicar fluidez para entrevistas.',
             teacher_feedback: '',
@@ -238,6 +239,51 @@ export default function App() {
     studentPackId,
     rescheduleBookingId,
   }) => {
+    if (isDevPreview) {
+      if (rescheduleBookingId) {
+        setBookings((prev) =>
+          prev.map((b) => (b.id === rescheduleBookingId ? { ...b, start_at: startAt } : b))
+        );
+        setRescheduleBooking(null);
+        setBookingClass(null);
+        showToast('Clase reprogramada (simulación Preview).');
+        return;
+      }
+
+      const newPreviewBooking = {
+        id: `preview-bk-${Date.now()}`,
+        class_id: classItem.id,
+        student_id: user?.id || 'dev-student-1',
+        class_title: classItem.title,
+        level: classItem.level,
+        duration_min: classItem.duration_min,
+        price_amount:
+          paymentMethod === 'Pack'
+            ? 0
+            : chosenCurrency === 'ARS'
+              ? classItem.price_ars
+              : classItem.price_usd,
+        currency: chosenCurrency,
+        payment_method: paymentMethod || 'Transferencia',
+        payment_status: paymentMethod === 'Pack' ? 'Pagada' : 'Pendiente',
+        start_at: startAt,
+        platform: classItem.platform,
+        meeting_link: classItem.default_link || '',
+        status: 'Confirmada',
+        student_notes: notes,
+        teacher_feedback: '',
+        homework: '',
+        created_at: new Date().toISOString(),
+        profiles: { full_name: profile?.full_name || 'Alumno Preview', email: user?.email || '' },
+        class_materials: [],
+      };
+      setBookings((prev) => [newPreviewBooking, ...prev]);
+      setBookingClass(null);
+      navigate('/mis-clases');
+      showToast('Reserva simulada en Modo Preview.');
+      return;
+    }
+
     if (rescheduleBookingId) {
       const { error } = await supabase.rpc('reschedule_booking', {
         p_booking_id: rescheduleBookingId,
@@ -345,6 +391,14 @@ export default function App() {
   };
 
   const handleCancelBooking = async (bookingId) => {
+    if (isDevPreview) {
+      setBookings((prev) =>
+        prev.map((b) => (b.id === bookingId ? { ...b, status: 'Cancelada' } : b))
+      );
+      showToast('Reserva cancelada (simulación Preview).');
+      return;
+    }
+
     const { error } = await supabase.rpc('cancel_booking', {
       p_booking_id: bookingId,
     });
@@ -364,6 +418,12 @@ export default function App() {
       return;
     }
 
+    if (isDevPreview) {
+      setBookings((prev) => prev.map((b) => (b.id === bookingId ? { ...b, status } : b)));
+      showToast(`Estado actualizado a ${status} (Preview).`);
+      return;
+    }
+
     const { error } = await supabase
       .from('bookings')
       .update({ status, updated_at: new Date().toISOString() })
@@ -379,6 +439,14 @@ export default function App() {
   };
 
   const handleUpdateBookingPaymentStatus = async (bookingId, paymentStatus) => {
+    if (isDevPreview) {
+      setBookings((prev) =>
+        prev.map((b) => (b.id === bookingId ? { ...b, payment_status: paymentStatus } : b))
+      );
+      showToast(`Pago marcado como ${paymentStatus} (Preview).`);
+      return;
+    }
+
     const { error } = await supabase
       .from('bookings')
       .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
@@ -479,6 +547,17 @@ export default function App() {
   };
 
   const handleAddClass = async (classData) => {
+    if (isDevPreview) {
+      const created = {
+        id: `preview-cls-${Date.now()}`,
+        is_active: true,
+        ...classData,
+      };
+      setClasses((prev) => [created, ...prev]);
+      showToast('Nueva clase publicada (Preview).');
+      return;
+    }
+
     const { error } = await supabase.from('classes').insert(classData);
     if (error) {
       showToast(error.message || 'No se pudo publicar la clase.');
@@ -489,6 +568,12 @@ export default function App() {
   };
 
   const handleUpdateClass = async (classId, classData) => {
+    if (isDevPreview) {
+      setClasses((prev) => prev.map((c) => (c.id === classId ? { ...c, ...classData } : c)));
+      showToast('Clase actualizada (Preview).');
+      return;
+    }
+
     const { error } = await supabase
       .from('classes')
       .update({ ...classData, updated_at: new Date().toISOString() })
@@ -502,6 +587,12 @@ export default function App() {
   };
 
   const handleToggleClassActive = async (classId, isActive) => {
+    if (isDevPreview) {
+      setClasses((prev) => prev.map((c) => (c.id === classId ? { ...c, is_active: isActive } : c)));
+      showToast(isActive ? 'Clase activada (Preview).' : 'Clase pausada (Preview).');
+      return;
+    }
+
     const { error } = await supabase
       .from('classes')
       .update({ is_active: isActive, updated_at: new Date().toISOString() })
@@ -801,6 +892,14 @@ export default function App() {
                     onUpdateStudentProfile={handleUpdateStudentProfile}
                     onNotify={showToast}
                   />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/aula/:bookingId"
+              element={
+                <ProtectedRoute>
+                  <ClassroomPage bookings={bookings} />
                 </ProtectedRoute>
               }
             />
