@@ -19,6 +19,7 @@ export default function App() {
   const [busyIntervals, setBusyIntervals] = useState([]);
   const [settings, setSettings] = useState(null);
   const [bookings, setBookings] = useState([]);
+  const [students, setStudents] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [currency, setCurrency] = useState('USD');
   const [bookingClass, setBookingClass] = useState(null);
@@ -49,12 +50,17 @@ export default function App() {
       const now = new Date();
       const horizonEnd = new Date(now.getTime() + 90 * 24 * 3600 * 1000);
 
+      let classesQuery = supabase
+        .from('classes')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (!isTeacher) {
+        classesQuery = classesQuery.eq('is_active', true);
+      }
+
       const [classesRes, rulesRes, exceptionsRes, settingsRes, busyRes] = await Promise.all([
-        supabase
-          .from('classes')
-          .select('*')
-          .eq('is_active', true)
-          .order('created_at', { ascending: true }),
+        classesQuery,
         supabase
           .from('availability_rules')
           .select('*')
@@ -82,13 +88,25 @@ export default function App() {
       if (user) {
         const { data: bookingsData, error: bookingsErr } = await supabase
           .from('bookings')
-          .select('*, profiles:student_id(full_name, email)')
+          .select('*, profiles:student_id(full_name, email), class_materials(*)')
           .order('start_at', { ascending: false });
 
         if (bookingsErr) throw bookingsErr;
         setBookings(bookingsData || []);
+
+        if (isTeacher) {
+          const { data: studentsData } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('role', 'student')
+            .order('created_at', { ascending: false });
+          setStudents(studentsData || []);
+        } else {
+          setStudents([]);
+        }
       } else {
         setBookings([]);
+        setStudents([]);
       }
     } catch (err) {
       console.error('Error cargando datos de Supabase:', err);
@@ -96,7 +114,7 @@ export default function App() {
     } finally {
       setLoadingData(false);
     }
-  }, [user, showToast]);
+  }, [user, isTeacher, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -224,6 +242,56 @@ export default function App() {
     showToast('Enlace de videollamada actualizado.');
   };
 
+  const handleUpdateBookingFeedback = async (bookingId, { teacher_feedback, homework }) => {
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        teacher_feedback: teacher_feedback.trim(),
+        homework: homework.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', bookingId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo guardar el feedback.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Feedback y tarea guardados.');
+  };
+
+  const handleAddMaterial = async (bookingId, { title, url, material_type }) => {
+    const safeUrl = getSafeExternalUrl(url);
+    if (!safeUrl) {
+      showToast('Ingresa una URL válida que comience con https:// o http://.');
+      return;
+    }
+
+    const { error } = await supabase.from('class_materials').insert({
+      booking_id: bookingId,
+      title: title.trim(),
+      url: safeUrl,
+      material_type: material_type || 'link',
+    });
+
+    if (error) {
+      showToast(error.message || 'No se pudo adjuntar el material.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Material adjuntado a la clase.');
+  };
+
+  const handleDeleteMaterial = async (materialId) => {
+    const { error } = await supabase.from('class_materials').delete().eq('id', materialId);
+    if (error) {
+      showToast(error.message || 'No se pudo quitar el material.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Material eliminado.');
+  };
+
   const handleAddClass = async (classData) => {
     const { error } = await supabase.from('classes').insert(classData);
     if (error) {
@@ -234,18 +302,31 @@ export default function App() {
     showToast('Nueva clase publicada en el catálogo.');
   };
 
-  const handleDeleteClass = async (classId) => {
+  const handleUpdateClass = async (classId, classData) => {
     const { error } = await supabase
       .from('classes')
-      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .update({ ...classData, updated_at: new Date().toISOString() })
       .eq('id', classId);
-
     if (error) {
-      showToast(error.message || 'No se pudo ocultar la clase.');
+      showToast(error.message || 'No se pudo actualizar la clase.');
       return;
     }
     await loadCampusData();
-    showToast('Clase ocultada del catálogo.');
+    showToast('Clase actualizada.');
+  };
+
+  const handleToggleClassActive = async (classId, isActive) => {
+    const { error } = await supabase
+      .from('classes')
+      .update({ is_active: isActive, updated_at: new Date().toISOString() })
+      .eq('id', classId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo cambiar el estado de la clase.');
+      return;
+    }
+    await loadCampusData();
+    showToast(isActive ? 'Clase activada en el catálogo.' : 'Clase pausada.');
   };
 
   const handleAddRule = async (ruleData) => {
@@ -309,11 +390,29 @@ export default function App() {
       .eq('id', 1);
 
     if (error) {
-      showToast(error.message || 'No se pudieron guardar las reglas.');
+      showToast(error.message || 'No se pudieron guardar los cambios.');
       return;
     }
     await loadCampusData();
-    showToast('Reglas de agenda actualizadas.');
+    showToast('Cambios guardados correctamente.');
+  };
+
+  const handleUpdateStudentProfile = async (studentId, { level, teacher_notes }) => {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        level,
+        teacher_notes: teacher_notes.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', studentId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo guardar la ficha del alumno.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Ficha del alumno actualizada.');
   };
 
   const handleCopyLink = async (link) => {
@@ -331,7 +430,9 @@ export default function App() {
     showToast('Sesión cerrada.');
   };
 
+  const publicClasses = classes.filter((c) => c.is_active);
   const activeBookingsCount = bookings.filter((b) => b.status !== 'Cancelada').length;
+  const teacherNameDisplay = settings?.teacher_name || TEACHER_PROFILE.name;
 
   return (
     <div className="app-shell">
@@ -400,7 +501,7 @@ export default function App() {
               element={
                 <StudentView
                   mode="catalog"
-                  classes={classes}
+                  classes={publicClasses}
                   rules={rules}
                   exceptions={exceptions}
                   busyIntervals={busyIntervals}
@@ -425,7 +526,7 @@ export default function App() {
                 <ProtectedRoute>
                   <StudentView
                     mode="my-classes"
-                    classes={classes}
+                    classes={publicClasses}
                     rules={rules}
                     exceptions={exceptions}
                     busyIntervals={busyIntervals}
@@ -455,8 +556,10 @@ export default function App() {
                     exceptions={exceptions}
                     settings={settings}
                     bookings={bookings}
+                    students={students}
                     onAddClass={handleAddClass}
-                    onDeleteClass={handleDeleteClass}
+                    onUpdateClass={handleUpdateClass}
+                    onToggleClassActive={handleToggleClassActive}
                     onAddRule={handleAddRule}
                     onToggleRule={handleToggleRule}
                     onDeleteRule={handleDeleteRule}
@@ -466,6 +569,10 @@ export default function App() {
                     onOpenReschedule={handleOpenReschedule}
                     onUpdateBookingLink={handleUpdateBookingLink}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
+                    onUpdateBookingFeedback={handleUpdateBookingFeedback}
+                    onAddMaterial={handleAddMaterial}
+                    onDeleteMaterial={handleDeleteMaterial}
+                    onUpdateStudentProfile={handleUpdateStudentProfile}
                   />
                 </ProtectedRoute>
               }
@@ -479,7 +586,7 @@ export default function App() {
       <footer className="footer">
         <div className="container footer-inner">
           <span>
-            Delfi&apos;s Campus · Clases de inglés online con {TEACHER_PROFILE.name}
+            Delfi&apos;s Campus · Clases de inglés online con {teacherNameDisplay}
           </span>
           <Link
             to="/profesor"

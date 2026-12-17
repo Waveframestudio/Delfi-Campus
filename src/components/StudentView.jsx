@@ -1,22 +1,31 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  BookOpenCheck,
   Calendar,
+  CalendarPlus,
   Clock,
   Copy,
+  Download,
   ExternalLink,
+  FileText,
   GraduationCap,
+  HelpCircle,
+  MessageSquare,
   RefreshCw,
+  Search,
   Sparkles,
   Users,
   Video,
   XCircle,
 } from 'lucide-react';
 import { TEACHER_PROFILE } from '../data/initialData';
+import { downloadIcsFile, getGoogleCalendarUrl } from '../utils/calendar';
 import { formatPrice } from '../utils/currency';
 import { formatIsoDate, formatIsoTime, isIsoInFuture } from '../utils/dateTime';
 import { canStudentModifyBooking, generateAvailableSlots } from '../utils/scheduleEngine';
 import { getSafeExternalUrl } from '../utils/url';
+import CefrGuideModal from './CefrGuideModal';
 import ConfirmModal from './ConfirmModal';
 
 export default function StudentView({
@@ -36,20 +45,39 @@ export default function StudentView({
   onCopyLink,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('Todas');
+  const [selectedModality, setSelectedModality] = useState('Todas');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [bookingTab, setBookingTab] = useState('upcoming'); // 'upcoming' | 'history' | 'cancelled'
   const [confirmCancelId, setConfirmCancelId] = useState(null);
+  const [cefrOpen, setCefrOpen] = useState(false);
+
+  const teacherProfile = {
+    name: settings?.teacher_name || TEACHER_PROFILE.name,
+    initials: settings?.teacher_initials || TEACHER_PROFILE.initials,
+    headline: settings?.teacher_headline || TEACHER_PROFILE.headline,
+    bio: settings?.teacher_bio || TEACHER_PROFILE.bio,
+    experience: settings?.teacher_experience || TEACHER_PROFILE.experience,
+    platformNote: settings?.teacher_platform_note || TEACHER_PROFILE.platformNote,
+  };
 
   const categories = ['Todas', ...Array.from(new Set(classes.map((c) => c.category)))];
 
-  const filteredClasses =
-    selectedCategory === 'Todas'
-      ? classes
-      : classes.filter((c) => c.category === selectedCategory);
+  const filteredClasses = classes.filter((c) => {
+    const matchCategory = selectedCategory === 'Todas' || c.category === selectedCategory;
+    const matchModality = selectedModality === 'Todas' || c.modality === selectedModality;
+    const q = searchTerm.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      c.title.toLowerCase().includes(q) ||
+      c.level.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q);
+    return matchCategory && matchModality && matchSearch;
+  });
 
   const availableSlotsCount = useMemo(() => {
     if (classes.length === 0) return 0;
-    const referenceClass = classes[0];
     return generateAvailableSlots({
-      classItem: referenceClass,
+      classItem: classes[0],
       rules,
       exceptions,
       busyIntervals,
@@ -57,7 +85,21 @@ export default function StudentView({
     }).length;
   }, [classes, rules, exceptions, busyIntervals, settings]);
 
-  const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
+  const upcomingBookings = bookings.filter(
+    (b) => b.status !== 'Cancelada' && b.status !== 'Completada' && isIsoInFuture(b.start_at)
+  );
+  const historyBookings = bookings.filter(
+    (b) => b.status === 'Completada' || (b.status !== 'Cancelada' && !isIsoInFuture(b.start_at))
+  );
+  const cancelledBookings = bookings.filter((b) => b.status === 'Cancelada');
+
+  const visibleBookings =
+    bookingTab === 'upcoming'
+      ? upcomingBookings
+      : bookingTab === 'history'
+        ? historyBookings
+        : cancelledBookings;
+
   const bookingToCancel = bookings.find((b) => b.id === confirmCancelId);
   const minCancelHours = Number(settings?.min_cancel_notice_hours ?? 24);
 
@@ -66,9 +108,9 @@ export default function StudentView({
       <section>
         <div className="section-head">
           <div>
-            <h2>Mis Clases Reservadas</h2>
+            <h2>Mis Clases</h2>
             <p className="section-sub">
-              Accede directamente a tus videollamadas por Zoom o Google Meet desde aquí.
+              Accede a tus videollamadas, agrega turnos al calendario y revisa materiales o tareas.
             </p>
           </div>
           <Link to="/" className="btn btn-primary">
@@ -77,14 +119,44 @@ export default function StudentView({
           </Link>
         </div>
 
+        <div className="filter-row" style={{ marginBottom: 18 }}>
+          <button
+            type="button"
+            className={`filter-chip ${bookingTab === 'upcoming' ? 'active' : ''}`}
+            onClick={() => setBookingTab('upcoming')}
+          >
+            Próximas ({upcomingBookings.length})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${bookingTab === 'history' ? 'active' : ''}`}
+            onClick={() => setBookingTab('history')}
+          >
+            Historial ({historyBookings.length})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${bookingTab === 'cancelled' ? 'active' : ''}`}
+            onClick={() => setBookingTab('cancelled')}
+          >
+            Canceladas ({cancelledBookings.length})
+          </button>
+        </div>
+
         {loadingData ? (
           <div className="empty-state">
             <strong>Cargando tus clases...</strong>
           </div>
-        ) : bookings.length === 0 ? (
+        ) : visibleBookings.length === 0 ? (
           <div className="empty-state">
             <Calendar size={28} />
-            <strong>Todavía no tienes clases reservadas</strong>
+            <strong>
+              {bookingTab === 'upcoming'
+                ? 'No tienes próximas clases agendadas'
+                : bookingTab === 'history'
+                  ? 'Aún no tienes clases en tu historial'
+                  : 'No tienes clases canceladas'}
+            </strong>
             <span>Explora el catálogo y elige el horario que mejor te quede.</span>
             <Link to="/" className="btn btn-primary">
               Ver clases disponibles
@@ -92,7 +164,7 @@ export default function StudentView({
           </div>
         ) : (
           <div className="stack">
-            {bookings.map((booking) => {
+            {visibleBookings.map((booking) => {
               const isCancelled = booking.status === 'Cancelada';
               const isCompleted = booking.status === 'Completada';
               const isFuture = isIsoInFuture(booking.start_at);
@@ -102,97 +174,174 @@ export default function StudentView({
                 isFuture &&
                 canStudentModifyBooking(booking.start_at, minCancelHours);
               const safeMeetingUrl = getSafeExternalUrl(booking.meeting_link);
+              const materials = booking.class_materials || [];
 
               return (
-                <article key={booking.id} className="booking-card">
-                  <div className="booking-info">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span
-                        className={`badge ${
-                          isCancelled
-                            ? 'badge-red'
-                            : booking.status === 'Confirmada' || isCompleted
-                              ? 'badge-green'
-                              : 'badge-amber'
-                        }`}
-                      >
-                        {booking.status}
-                      </span>
-                      <span className="badge badge-indigo">{booking.level}</span>
-                      <span className="badge badge-neutral">{booking.platform}</span>
-                      <span className="badge badge-neutral">
-                        {formatPrice(booking.price_amount, booking.currency)}
-                      </span>
+                <article key={booking.id} className="card">
+                  <div className="booking-card" style={{ padding: 0, border: 'none' }}>
+                    <div className="booking-info">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span
+                          className={`badge ${
+                            isCancelled
+                              ? 'badge-red'
+                              : booking.status === 'Confirmada' || isCompleted
+                                ? 'badge-green'
+                                : 'badge-amber'
+                          }`}
+                        >
+                          {booking.status}
+                        </span>
+                        <span className="badge badge-indigo">{booking.level}</span>
+                        <span className="badge badge-neutral">{booking.platform}</span>
+                        <span className="badge badge-neutral">
+                          {formatPrice(booking.price_amount, booking.currency)}
+                        </span>
+                      </div>
+
+                      <h3 style={{ fontSize: '1.05rem', marginTop: 2 }}>{booking.class_title}</h3>
+
+                      <div className="teacher-meta">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
+                          <Calendar size={14} /> {formatIsoDate(booking.start_at, 'long')}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Clock size={14} /> {formatIsoTime(booking.start_at)} hs ({booking.duration_min} min)
+                        </span>
+                      </div>
+
+                      {booking.student_notes && (
+                        <p style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
+                          Tu objetivo: “{booking.student_notes}”
+                        </p>
+                      )}
+
+                      {!isCancelled && !isCompleted && isFuture && !canModify && (
+                        <p style={{ fontSize: '0.78rem', color: 'var(--ink-subtle)' }}>
+                          Dentro de las {minCancelHours} hs previas: cambios solo coordinando con la profesora.
+                        </p>
+                      )}
                     </div>
 
-                    <h3 style={{ fontSize: '1.05rem', marginTop: 2 }}>{booking.class_title}</h3>
-
-                    <div className="teacher-meta">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
-                        <Calendar size={14} /> {formatIsoDate(booking.start_at, 'long')}
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Clock size={14} /> {formatIsoTime(booking.start_at)} hs ({booking.duration_min} min)
-                      </span>
+                    <div className="booking-actions">
+                      {!isCancelled && isFuture && safeMeetingUrl && (
+                        <>
+                          <a
+                            href={safeMeetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-success btn-sm"
+                          >
+                            <Video size={15} />
+                            Unirse por {booking.platform}
+                            <ExternalLink size={13} />
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onCopyLink(safeMeetingUrl)}
+                          >
+                            <Copy size={14} />
+                            Copiar
+                          </button>
+                        </>
+                      )}
+                      {!isCancelled && isFuture && (
+                        <>
+                          <a
+                            href={getGoogleCalendarUrl(booking)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <CalendarPlus size={14} />
+                            Google Calendar
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => downloadIcsFile(booking)}
+                          >
+                            <Download size={14} />
+                            .ics
+                          </button>
+                        </>
+                      )}
+                      {canModify && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onOpenReschedule(booking)}
+                          >
+                            <RefreshCw size={14} />
+                            Reprogramar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost btn-sm"
+                            onClick={() => setConfirmCancelId(booking.id)}
+                          >
+                            <XCircle size={15} />
+                            Cancelar
+                          </button>
+                        </>
+                      )}
                     </div>
-
-                    {booking.student_notes && (
-                      <p style={{ fontSize: '0.84rem', color: 'var(--ink-subtle)' }}>
-                        Nota: “{booking.student_notes}”
-                      </p>
-                    )}
-
-                    {!isCancelled && !isCompleted && isFuture && !canModify && (
-                      <p style={{ fontSize: '0.78rem', color: 'var(--ink-subtle)' }}>
-                        Dentro de las {minCancelHours} hs previas: cambios solo coordinando con la profesora.
-                      </p>
-                    )}
                   </div>
 
-                  <div className="booking-actions">
-                    {!isCancelled && safeMeetingUrl && (
-                      <>
-                        <a
-                          href={safeMeetingUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-success btn-sm"
-                        >
-                          <Video size={15} />
-                          Unirse por {booking.platform}
-                          <ExternalLink size={13} />
-                        </a>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onCopyLink(safeMeetingUrl)}
-                        >
-                          <Copy size={14} />
-                          Copiar enlace
-                        </button>
-                      </>
-                    )}
-                    {canModify && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onOpenReschedule(booking)}
-                        >
-                          <RefreshCw size={14} />
-                          Reprogramar
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-ghost btn-sm"
-                          onClick={() => setConfirmCancelId(booking.id)}
-                        >
-                          <XCircle size={15} />
-                          Cancelar
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  {(booking.teacher_feedback || booking.homework || materials.length > 0) && (
+                    <div
+                      style={{
+                        borderTop: '1px solid var(--border)',
+                        paddingTop: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      {booking.teacher_feedback && (
+                        <div style={{ fontSize: '0.86rem', color: 'var(--ink)' }}>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <MessageSquare size={14} color="var(--primary-ink)" /> Feedback de la profesora:
+                          </strong>{' '}
+                          {booking.teacher_feedback}
+                        </div>
+                      )}
+                      {booking.homework && (
+                        <div style={{ fontSize: '0.86rem', color: 'var(--ink)' }}>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <BookOpenCheck size={14} color="var(--primary-ink)" /> Tarea (Homework):
+                          </strong>{' '}
+                          {booking.homework}
+                        </div>
+                      )}
+                      {materials.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                            Materiales:
+                          </span>
+                          {materials.map((mat) => {
+                            const safeMatUrl = getSafeExternalUrl(mat.url);
+                            if (!safeMatUrl) return null;
+                            return (
+                              <a
+                                key={mat.id}
+                                href={safeMatUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn btn-secondary btn-sm"
+                              >
+                                <FileText size={13} />
+                                {mat.title}
+                                <ExternalLink size={11} />
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -238,28 +387,32 @@ export default function StudentView({
               Explorar clases
             </a>
             <Link to="/mis-clases" className="btn btn-secondary">
-              Mis clases ({activeBookings.length})
+              Mis clases ({upcomingBookings.length})
             </Link>
+            <button type="button" className="btn btn-secondary" onClick={() => setCefrOpen(true)}>
+              <HelpCircle size={15} />
+              ¿Cuál es mi nivel?
+            </button>
           </div>
         </div>
 
         <aside className="teacher-card">
           <div className="teacher-header">
-            <div className="avatar">{TEACHER_PROFILE.initials}</div>
+            <div className="avatar">{teacherProfile.initials}</div>
             <div>
-              <strong>{TEACHER_PROFILE.name}</strong>
+              <strong>{teacherProfile.name}</strong>
               <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-                {TEACHER_PROFILE.headline}
+                {teacherProfile.headline}
               </div>
             </div>
           </div>
-          <p style={{ fontSize: '0.87rem', color: 'var(--ink-muted)' }}>{TEACHER_PROFILE.bio}</p>
+          <p style={{ fontSize: '0.87rem', color: 'var(--ink-muted)' }}>{teacherProfile.bio}</p>
           <div className="teacher-meta">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <GraduationCap size={14} /> {TEACHER_PROFILE.experience}
+              <GraduationCap size={14} /> {teacherProfile.experience}
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Video size={14} /> {TEACHER_PROFILE.platformNote}
+              <Video size={14} /> {teacherProfile.platformNote}
             </span>
           </div>
         </aside>
@@ -271,7 +424,7 @@ export default function StudentView({
             <h2>Catálogo de Clases</h2>
             <p className="section-sub">Elige el programa ideal para tu nivel y reserva tu horario.</p>
           </div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <div className="nav-pills" aria-label="Seleccionar moneda">
               <button
                 type="button"
@@ -288,17 +441,64 @@ export default function StudentView({
                 ARS
               </button>
             </div>
-            <div className="filter-row">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`filter-chip ${selectedCategory === cat ? 'active' : ''}`}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            gap: 10,
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            marginBottom: 18,
+          }}
+        >
+          <div className="filter-row">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`filter-chip ${selectedCategory === cat ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="select"
+              style={{ width: 'auto' }}
+              value={selectedModality}
+              onChange={(e) => setSelectedModality(e.target.value)}
+              aria-label="Filtrar por modalidad"
+            >
+              <option value="Todas">Todas las modalidades</option>
+              <option value="1:1 Online">1:1 Online</option>
+              <option value="Grupal Online">Grupal Online</option>
+            </select>
+
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--ink-subtle)',
+                }}
+              />
+              <input
+                className="input"
+                style={{ paddingLeft: 30, minWidth: 200 }}
+                type="search"
+                placeholder="Buscar clase o nivel..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
             </div>
           </div>
         </div>
@@ -306,6 +506,21 @@ export default function StudentView({
         {loadingData ? (
           <div className="empty-state">
             <strong>Cargando catálogo de clases...</strong>
+          </div>
+        ) : filteredClasses.length === 0 ? (
+          <div className="empty-state">
+            <strong>No hay clases que coincidan con tu búsqueda</strong>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSelectedCategory('Todas');
+                setSelectedModality('Todas');
+                setSearchTerm('');
+              }}
+            >
+              Limpiar filtros
+            </button>
           </div>
         ) : (
           <div className="grid-3">
@@ -351,6 +566,12 @@ export default function StudentView({
           </div>
         )}
       </section>
+
+      <CefrGuideModal
+        open={cefrOpen}
+        onClose={() => setCefrOpen(false)}
+        onSelectLevelFilter={(cat) => setSelectedCategory(cat)}
+      />
     </>
   );
 }
