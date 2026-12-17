@@ -15,15 +15,19 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Ticket,
+  Upload,
   Users,
   Video,
   XCircle,
 } from 'lucide-react';
+import { useAuth } from '../context/useAuth';
 import { TEACHER_PROFILE } from '../data/initialData';
 import { downloadIcsFile, getGoogleCalendarUrl } from '../utils/calendar';
 import { formatPrice } from '../utils/currency';
 import { formatIsoDate, formatIsoTime, isIsoInFuture } from '../utils/dateTime';
 import { canStudentModifyBooking, generateAvailableSlots } from '../utils/scheduleEngine';
+import { uploadPaymentProof } from '../utils/storage';
 import { getSafeExternalUrl } from '../utils/url';
 import CefrGuideModal from './CefrGuideModal';
 import ConfirmModal from './ConfirmModal';
@@ -31,6 +35,8 @@ import ConfirmModal from './ConfirmModal';
 export default function StudentView({
   mode = 'catalog',
   classes,
+  packs = [],
+  studentPacks = [],
   rules,
   exceptions,
   busyIntervals,
@@ -40,14 +46,17 @@ export default function StudentView({
   onChangeCurrency,
   loadingData,
   onOpenBooking,
+  onOpenPack,
   onOpenReschedule,
   onCancelBooking,
+  onAttachBookingProof,
   onCopyLink,
 }) {
+  const { user } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('Todas');
   const [selectedModality, setSelectedModality] = useState('Todas');
   const [searchTerm, setSearchTerm] = useState('');
-  const [bookingTab, setBookingTab] = useState('upcoming'); // 'upcoming' | 'history' | 'cancelled'
+  const [bookingTab, setBookingTab] = useState('upcoming');
   const [confirmCancelId, setConfirmCancelId] = useState(null);
   const [cefrOpen, setCefrOpen] = useState(false);
 
@@ -110,7 +119,7 @@ export default function StudentView({
           <div>
             <h2>Mis Clases</h2>
             <p className="section-sub">
-              Accede a tus videollamadas, agrega turnos al calendario y revisa materiales o tareas.
+              Accede a tus videollamadas, revisa tus créditos de packs, materiales y comprobantes.
             </p>
           </div>
           <Link to="/" className="btn btn-primary">
@@ -118,6 +127,43 @@ export default function StudentView({
             Reservar nueva clase
           </Link>
         </div>
+
+        {studentPacks.length > 0 && (
+          <div className="card" style={{ marginBottom: 20, background: 'var(--surface-muted)' }}>
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Ticket size={16} color="var(--primary-ink)" />
+              Mis Packs de Clases
+            </strong>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {studentPacks.map((sp) => (
+                <div
+                  key={sp.id}
+                  className="card"
+                  style={{ padding: '10px 14px', gap: 4, minWidth: 210 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                    <strong style={{ fontSize: '0.9rem' }}>{sp.pack_name}</strong>
+                    <span
+                      className={`badge ${
+                        sp.payment_status === 'Pagada'
+                          ? 'badge-green'
+                          : sp.payment_status === 'Rechazada'
+                            ? 'badge-red'
+                            : 'badge-amber'
+                      }`}
+                    >
+                      {sp.payment_status}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                    {sp.credits_remaining} de {sp.credits_total} créditos disponibles ·{' '}
+                    {formatPrice(sp.price_amount, sp.currency)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="filter-row" style={{ marginBottom: 18 }}>
           <button
@@ -192,10 +238,22 @@ export default function StudentView({
                         >
                           {booking.status}
                         </span>
+                        <span
+                          className={`badge ${
+                            booking.payment_status === 'Pagada'
+                              ? 'badge-green'
+                              : booking.payment_status === 'En revisión'
+                                ? 'badge-amber'
+                                : 'badge-neutral'
+                          }`}
+                        >
+                          Pago: {booking.payment_status} ({booking.payment_method})
+                        </span>
                         <span className="badge badge-indigo">{booking.level}</span>
-                        <span className="badge badge-neutral">{booking.platform}</span>
                         <span className="badge badge-neutral">
-                          {formatPrice(booking.price_amount, booking.currency)}
+                          {booking.payment_method === 'Pack'
+                            ? '1 crédito Pack'
+                            : formatPrice(booking.price_amount, booking.currency)}
                         </span>
                       </div>
 
@@ -224,6 +282,27 @@ export default function StudentView({
                     </div>
 
                     <div className="booking-actions">
+                      {!isCancelled &&
+                        booking.payment_status === 'Pendiente' &&
+                        booking.payment_method !== 'Pack' &&
+                        user && (
+                          <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                            <Upload size={14} />
+                            Subir comprobante
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,application/pdf"
+                              style={{ display: 'none' }}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const path = await uploadPaymentProof(user.id, file);
+                                await onAttachBookingProof(booking.id, path);
+                              }}
+                            />
+                          </label>
+                        )}
+
                       {!isCancelled && isFuture && safeMeetingUrl && (
                         <>
                           <a
@@ -566,6 +645,47 @@ export default function StudentView({
           </div>
         )}
       </section>
+
+      {packs.length > 0 && (
+        <section style={{ marginTop: 40 }}>
+          <div className="section-head">
+            <div>
+              <h2>Packs de Clases con Descuento</h2>
+              <p className="section-sub">
+                Compra créditos por adelantado con MercadoPago, PayPal o transferencia y úsalos cuando quieras.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid-3">
+            {packs.map((pack) => {
+              const displayPrice = currency === 'ARS' ? pack.price_ars : pack.price_usd;
+              return (
+                <article key={pack.id} className="card card-hover" style={{ background: 'var(--surface-muted)' }}>
+                  <div className="class-top">
+                    <span className="badge badge-indigo">{pack.credits_count} créditos</span>
+                    {pack.discount_label && (
+                      <span className="badge badge-amber">{pack.discount_label}</span>
+                    )}
+                  </div>
+                  <h3 className="class-title">{pack.name}</h3>
+                  <p className="class-desc">{pack.description}</p>
+                  <div className="class-footer">
+                    <div className="price">{formatPrice(displayPrice, currency)}</div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onOpenPack(pack)}
+                    >
+                      <Ticket size={14} /> Adquirir pack
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <CefrGuideModal
         open={cefrOpen}

@@ -5,8 +5,10 @@ import {
   CalendarOff,
   Check,
   Clock,
+  CreditCard,
   Edit3,
   ExternalLink,
+  Eye,
   FileText,
   Link2,
   Plus,
@@ -16,6 +18,7 @@ import {
   UserX,
   Users,
   Video,
+  XCircle,
 } from 'lucide-react';
 import { formatPrice } from '../utils/currency';
 import {
@@ -24,6 +27,7 @@ import {
   getTomorrowDateString,
 } from '../utils/dateTime';
 import { DAY_NAMES_ES } from '../utils/scheduleEngine';
+import { getSignedProofUrl } from '../utils/storage';
 import { getSafeExternalUrl } from '../utils/url';
 import ConfirmModal from './ConfirmModal';
 
@@ -41,8 +45,19 @@ const EMPTY_CLASS_FORM = {
   description: '',
 };
 
+const EMPTY_PACK_FORM = {
+  name: '',
+  credits_count: 4,
+  price_usd: 54,
+  price_ars: 65000,
+  discount_label: '10% OFF',
+  description: '',
+};
+
 export default function TeacherPanel({
   classes,
+  packs = [],
+  studentPacks = [],
   rules,
   exceptions,
   settings,
@@ -51,6 +66,9 @@ export default function TeacherPanel({
   onAddClass,
   onUpdateClass,
   onToggleClassActive,
+  onAddPack,
+  onTogglePackActive,
+  onUpdateStudentPackStatus,
   onAddRule,
   onToggleRule,
   onDeleteRule,
@@ -60,10 +78,12 @@ export default function TeacherPanel({
   onOpenReschedule,
   onUpdateBookingLink,
   onUpdateBookingStatus,
+  onUpdateBookingPaymentStatus,
   onUpdateBookingFeedback,
   onAddMaterial,
   onDeleteMaterial,
   onUpdateStudentProfile,
+  onNotify,
 }) {
   const [section, setSection] = useState('bookings');
 
@@ -95,7 +115,7 @@ export default function TeacherPanel({
     slot_interval_min: settings?.slot_interval_min ?? 60,
   });
 
-  // Public profile form
+  // Public profile & payment settings form
   const [profileDraft, setProfileDraft] = useState({
     teacher_name: settings?.teacher_name || 'Delfina',
     teacher_initials: settings?.teacher_initials || 'DC',
@@ -105,24 +125,73 @@ export default function TeacherPanel({
       'Clases dinámicas y 100% enfocadas en que hables con confianza desde la primera sesión.',
     teacher_experience: settings?.teacher_experience || '+6 años de experiencia',
     teacher_platform_note: settings?.teacher_platform_note || 'Clases en vivo por Google Meet o Zoom',
+    bank_holder: settings?.bank_holder || 'Delfina',
+    bank_alias: settings?.bank_alias || '',
+    bank_cbu: settings?.bank_cbu || '',
+    bank_name: settings?.bank_name || '',
+    mercadopago_link: settings?.mercadopago_link || '',
+    paypal_link: settings?.paypal_link || '',
   });
 
-  // Class create/edit form
+  // Class create/edit form & Pack form
   const [editingClassId, setEditingClassId] = useState(null);
   const [classForm, setClassForm] = useState(EMPTY_CLASS_FORM);
+  const [packForm, setPackForm] = useState(EMPTY_PACK_FORM);
 
   // Student CRM drafts
   const [studentDrafts, setStudentDrafts] = useState({});
-
   const [linkDrafts, setLinkDrafts] = useState({});
   const [confirmToggleClass, setConfirmToggleClass] = useState(null);
   const [confirmCancelBookingId, setConfirmCancelBookingId] = useState(null);
 
-  const activeBookings = bookings.filter((b) => b.status !== 'Cancelada');
-  const activeRules = rules.filter((r) => r.is_active);
-  const estimatedUsd = activeBookings
-    .filter((b) => b.currency === 'USD')
-    .reduce((sum, b) => sum + Number(b.price_amount || 0), 0);
+  // Real financial & teaching metrics (current month)
+  const [currentPeriod] = useState(() => {
+    const d = new Date();
+    return { month: d.getMonth(), year: d.getFullYear() };
+  });
+  const isCurrentMonth = (iso) => {
+    const d = new Date(iso);
+    return d.getMonth() === currentPeriod.month && d.getFullYear() === currentPeriod.year;
+  };
+
+  const paidBookingsThisMonth = bookings.filter(
+    (b) => b.payment_status === 'Pagada' && b.status !== 'Cancelada' && isCurrentMonth(b.created_at)
+  );
+  const paidPacksThisMonth = studentPacks.filter(
+    (sp) => sp.payment_status === 'Pagada' && isCurrentMonth(sp.created_at)
+  );
+
+  const revenueUsdMonth =
+    paidBookingsThisMonth
+      .filter((b) => b.currency === 'USD')
+      .reduce((sum, b) => sum + Number(b.price_amount || 0), 0) +
+    paidPacksThisMonth
+      .filter((p) => p.currency === 'USD')
+      .reduce((sum, p) => sum + Number(p.price_amount || 0), 0);
+
+  const revenueArsMonth =
+    paidBookingsThisMonth
+      .filter((b) => b.currency === 'ARS')
+      .reduce((sum, b) => sum + Number(b.price_amount || 0), 0) +
+    paidPacksThisMonth
+      .filter((p) => p.currency === 'ARS')
+      .reduce((sum, p) => sum + Number(p.price_amount || 0), 0);
+
+  const pendingReviewsCount =
+    bookings.filter(
+      (b) => b.status !== 'Cancelada' && ['En revisión', 'Pendiente'].includes(b.payment_status)
+    ).length +
+    studentPacks.filter((sp) => ['En revisión', 'Pendiente'].includes(sp.payment_status)).length;
+
+  const completedMonthCount = bookings.filter(
+    (b) => b.status === 'Completada' && isCurrentMonth(b.start_at)
+  ).length;
+  const noShowMonthCount = bookings.filter(
+    (b) => b.status === 'No asistió' && isCurrentMonth(b.start_at)
+  ).length;
+  const attendanceDenom = completedMonthCount + noShowMonthCount;
+  const attendanceRate =
+    attendanceDenom > 0 ? `${Math.round((completedMonthCount / attendanceDenom) * 100)}%` : '—';
 
   const filteredBookings = bookings.filter((b) => {
     const matchStatus = statusFilter === 'Todas' || b.status === statusFilter;
@@ -138,6 +207,17 @@ export default function TeacherPanel({
   });
 
   const bookingToCancel = bookings.find((b) => b.id === confirmCancelBookingId);
+
+  const handleOpenProof = async (path) => {
+    try {
+      const signed = await getSignedProofUrl(path);
+      if (signed) {
+        window.open(signed, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      onNotify?.(err?.message || 'No se pudo abrir el comprobante.');
+    }
+  };
 
   const handleCreateRule = async (e) => {
     e.preventDefault();
@@ -181,6 +261,12 @@ export default function TeacherPanel({
       teacher_bio: profileDraft.teacher_bio.trim(),
       teacher_experience: profileDraft.teacher_experience.trim(),
       teacher_platform_note: profileDraft.teacher_platform_note.trim(),
+      bank_holder: profileDraft.bank_holder.trim(),
+      bank_alias: profileDraft.bank_alias.trim(),
+      bank_cbu: profileDraft.bank_cbu.trim(),
+      bank_name: profileDraft.bank_name.trim(),
+      mercadopago_link: getSafeExternalUrl(profileDraft.mercadopago_link),
+      paypal_link: getSafeExternalUrl(profileDraft.paypal_link),
     });
   };
 
@@ -212,6 +298,20 @@ export default function TeacherPanel({
     setClassForm(EMPTY_CLASS_FORM);
   };
 
+  const handleSubmitPack = async (e) => {
+    e.preventDefault();
+    if (!packForm.name.trim()) return;
+    await onAddPack({
+      name: packForm.name.trim(),
+      credits_count: Number(packForm.credits_count) || 4,
+      price_usd: Number(packForm.price_usd) || 50,
+      price_ars: Number(packForm.price_ars) || 60000,
+      discount_label: packForm.discount_label.trim(),
+      description: packForm.description.trim(),
+    });
+    setPackForm(EMPTY_PACK_FORM);
+  };
+
   const startEditClass = (item) => {
     setEditingClassId(item.id);
     setClassForm({
@@ -235,27 +335,29 @@ export default function TeacherPanel({
         <div>
           <h2>Panel de Profesora</h2>
           <p className="section-sub">
-            Administra reservas, agenda semanal, clases, alumnos y tu perfil público.
+            Administra reservas, pagos, packs, agenda semanal, clases, alumnos y cobros.
           </p>
         </div>
       </div>
 
       <div className="grid-4">
         <div className="stat-card">
-          <span className="stat-label">Reservas activas</span>
-          <span className="stat-value">{activeBookings.length}</span>
+          <span className="stat-label">Cobrado este mes</span>
+          <span className="stat-value" style={{ fontSize: '1.25rem' }}>
+            ${revenueUsdMonth} USD · ${revenueArsMonth.toLocaleString('es-AR')} ARS
+          </span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Bloques semanales activos</span>
-          <span className="stat-value">{activeRules.length}</span>
+          <span className="stat-label">Pagos por revisar</span>
+          <span className="stat-value">{pendingReviewsCount}</span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Alumnos registrados</span>
-          <span className="stat-value">{students.length}</span>
+          <span className="stat-label">Clases dictadas (mes)</span>
+          <span className="stat-value">{completedMonthCount}</span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Ingresos USD activos</span>
-          <span className="stat-value">${estimatedUsd} USD</span>
+          <span className="stat-label">Tasa de asistencia</span>
+          <span className="stat-value">{attendanceRate}</span>
         </div>
       </div>
 
@@ -266,6 +368,13 @@ export default function TeacherPanel({
           onClick={() => setSection('bookings')}
         >
           Reservas ({bookings.length})
+        </button>
+        <button
+          type="button"
+          className={`filter-chip ${section === 'packs' ? 'active' : ''}`}
+          onClick={() => setSection('packs')}
+        >
+          Pagos y Packs ({studentPacks.length})
         </button>
         <button
           type="button"
@@ -293,7 +402,7 @@ export default function TeacherPanel({
           className={`filter-chip ${section === 'profile' ? 'active' : ''}`}
           onClick={() => setSection('profile')}
         >
-          Perfil público
+          Perfil y cobros
         </button>
       </div>
 
@@ -362,9 +471,22 @@ export default function TeacherPanel({
                         >
                           {booking.status}
                         </span>
+                        <span
+                          className={`badge ${
+                            booking.payment_status === 'Pagada'
+                              ? 'badge-green'
+                              : booking.payment_status === 'En revisión'
+                                ? 'badge-amber'
+                                : 'badge-neutral'
+                          }`}
+                        >
+                          {booking.payment_status} ({booking.payment_method})
+                        </span>
                         <span className="badge badge-indigo">{booking.class_title}</span>
                         <span className="badge badge-neutral">
-                          {formatPrice(booking.price_amount, booking.currency)}
+                          {booking.payment_method === 'Pack'
+                            ? '1 crédito Pack'
+                            : formatPrice(booking.price_amount, booking.currency)}
                         </span>
                       </div>
 
@@ -383,13 +505,33 @@ export default function TeacherPanel({
                     </div>
 
                     <div className="booking-actions">
+                      {booking.proof_path && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleOpenProof(booking.proof_path)}
+                        >
+                          <Eye size={14} /> Comprobante
+                        </button>
+                      )}
+
+                      {booking.payment_status !== 'Pagada' && booking.status !== 'Cancelada' && (
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          onClick={() => onUpdateBookingPaymentStatus(booking.id, 'Pagada')}
+                        >
+                          <CreditCard size={14} /> Aprobar pago
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() => setExpandedBookingId(isExpanded ? null : booking.id)}
                       >
                         <BookOpenCheck size={14} />
-                        {isExpanded ? 'Ocultar seguimiento' : 'Feedback y material'}
+                        {isExpanded ? 'Ocultar' : 'Feedback y material'}
                       </button>
 
                       {booking.status !== 'Completada' && booking.status !== 'Cancelada' && (
@@ -603,6 +745,172 @@ export default function TeacherPanel({
               );
             })
           )}
+        </div>
+      )}
+
+      {section === 'packs' && (
+        <div className="stack">
+          <div className="card">
+            <h3 style={{ fontSize: '1rem' }}>Solicitudes de Packs de Clases</h3>
+            {studentPacks.length === 0 ? (
+              <p className="section-sub">Aún no hay packs adquiridos por alumnos.</p>
+            ) : (
+              <div className="stack">
+                {studentPacks.map((sp) => (
+                  <div key={sp.id} className="booking-card">
+                    <div className="booking-info">
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <span
+                          className={`badge ${
+                            sp.payment_status === 'Pagada'
+                              ? 'badge-green'
+                              : sp.payment_status === 'Rechazada'
+                                ? 'badge-red'
+                                : 'badge-amber'
+                          }`}
+                        >
+                          {sp.payment_status}
+                        </span>
+                        <span className="badge badge-indigo">{sp.pack_name}</span>
+                        <span className="badge badge-neutral">
+                          {formatPrice(sp.price_amount, sp.currency)} · {sp.payment_method}
+                        </span>
+                      </div>
+                      <div className="teacher-meta">
+                        <strong>{sp.profiles?.full_name || 'Alumno'}</strong>
+                        {sp.profiles?.email && <span>({sp.profiles.email})</span>}
+                        <span>
+                          Créditos: {sp.credits_remaining}/{sp.credits_total}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="booking-actions">
+                      {sp.proof_path && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleOpenProof(sp.proof_path)}
+                        >
+                          <Eye size={14} /> Ver comprobante
+                        </button>
+                      )}
+                      {sp.payment_status !== 'Pagada' && (
+                        <button
+                          type="button"
+                          className="btn btn-success btn-sm"
+                          onClick={() => onUpdateStudentPackStatus(sp.id, 'Pagada')}
+                        >
+                          <Check size={14} /> Aprobar pack
+                        </button>
+                      )}
+                      {sp.payment_status !== 'Rechazada' && sp.payment_status !== 'Pagada' && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          onClick={() => onUpdateStudentPackStatus(sp.id, 'Rechazada')}
+                        >
+                          <XCircle size={14} /> Rechazar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSubmitPack} className="card">
+            <h3 style={{ fontSize: '1rem' }}>Crear nuevo Pack de Clases</h3>
+            <div className="form-grid">
+              <div className="field">
+                <label>Nombre del pack</label>
+                <input
+                  className="input"
+                  placeholder="Ej. Pack 10 Clases"
+                  value={packForm.name}
+                  onChange={(e) => setPackForm({ ...packForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Cantidad de créditos</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={2}
+                  max={50}
+                  value={packForm.credits_count}
+                  onChange={(e) => setPackForm({ ...packForm, credits_count: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Precio (USD)</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  value={packForm.price_usd}
+                  onChange={(e) => setPackForm({ ...packForm, price_usd: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Precio (ARS)</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={100}
+                  value={packForm.price_ars}
+                  onChange={(e) => setPackForm({ ...packForm, price_ars: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Etiqueta de descuento</label>
+                <input
+                  className="input"
+                  placeholder="Ej. 20% OFF"
+                  value={packForm.discount_label}
+                  onChange={(e) => setPackForm({ ...packForm, discount_label: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label>Descripción</label>
+              <input
+                className="input"
+                placeholder="Detalle del pack..."
+                value={packForm.description}
+                onChange={(e) => setPackForm({ ...packForm, description: e.target.value })}
+              />
+            </div>
+            <div>
+              <button type="submit" className="btn btn-primary btn-sm">
+                <Plus size={15} /> Publicar pack
+              </button>
+            </div>
+          </form>
+
+          <div className="grid-3">
+            {packs.map((pk) => (
+              <article key={pk.id} className="card" style={{ opacity: pk.is_active ? 1 : 0.65 }}>
+                <div className="class-top">
+                  <span className="badge badge-indigo">{pk.credits_count} créditos</span>
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost btn-sm"
+                    onClick={() => onTogglePackActive(pk.id, !pk.is_active)}
+                  >
+                    {pk.is_active ? 'Pausar' : 'Activar'}
+                  </button>
+                </div>
+                <h3 className="class-title">{pk.name}</h3>
+                <p className="class-desc">{pk.description}</p>
+                <div className="class-meta">
+                  <span>{formatPrice(pk.price_usd, 'USD')}</span>
+                  <span>{formatPrice(pk.price_ars, 'ARS')}</span>
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       )}
 
@@ -1124,9 +1432,9 @@ export default function TeacherPanel({
 
       {section === 'profile' && (
         <form onSubmit={handleSavePublicProfile} className="card">
-          <h3 style={{ fontSize: '1rem' }}>Perfil público en la portada del campus</h3>
+          <h3 style={{ fontSize: '1rem' }}>Perfil público y configuración de cobros</h3>
           <p className="section-sub">
-            Estos datos se muestran en la tarjeta de bienvenida de la página principal.
+            Estos datos se muestran en la portada y al momento de pagar por Transferencia, MercadoPago o PayPal.
           </p>
           <div className="form-grid">
             <div className="field">
@@ -1179,14 +1487,78 @@ export default function TeacherPanel({
             <label>Biografía</label>
             <textarea
               className="textarea"
-              rows={3}
+              rows={2}
               value={profileDraft.teacher_bio}
               onChange={(e) => setProfileDraft({ ...profileDraft, teacher_bio: e.target.value })}
             />
           </div>
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+            <strong style={{ fontSize: '0.92rem' }}>Datos de cobro (Transferencia, MercadoPago y PayPal)</strong>
+            <div className="form-grid" style={{ marginTop: 10 }}>
+              <div className="field">
+                <label>Titular de la cuenta</label>
+                <input
+                  className="input"
+                  value={profileDraft.bank_holder}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_holder: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Alias</label>
+                <input
+                  className="input"
+                  placeholder="ej. delfi.campus.mp"
+                  value={profileDraft.bank_alias}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_alias: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>CBU / CVU</label>
+                <input
+                  className="input"
+                  placeholder="22 dígitos"
+                  value={profileDraft.bank_cbu}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_cbu: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Banco / Billetera</label>
+                <input
+                  className="input"
+                  placeholder="Ej. MercadoPago / Galicia"
+                  value={profileDraft.bank_name}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, bank_name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Link de pago MercadoPago (opcional)</label>
+                <input
+                  className="input"
+                  type="url"
+                  placeholder="https://link.mercadopago.com.ar/..."
+                  value={profileDraft.mercadopago_link}
+                  onChange={(e) =>
+                    setProfileDraft({ ...profileDraft, mercadopago_link: e.target.value })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label>Link de PayPal.me (opcional)</label>
+                <input
+                  className="input"
+                  type="url"
+                  placeholder="https://paypal.me/..."
+                  value={profileDraft.paypal_link}
+                  onChange={(e) => setProfileDraft({ ...profileDraft, paypal_link: e.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+
           <div>
             <button type="submit" className="btn btn-primary">
-              <Save size={15} /> Guardar perfil público
+              <Save size={15} /> Guardar perfil y datos de cobro
             </button>
           </div>
         </form>

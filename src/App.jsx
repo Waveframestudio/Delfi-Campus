@@ -7,6 +7,7 @@ import { TEACHER_PROFILE } from './data/initialData';
 import StudentView from './components/StudentView';
 import TeacherPanel from './components/TeacherPanel';
 import BookingModal from './components/BookingModal';
+import PackModal from './components/PackModal';
 import ProtectedRoute from './components/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import { getSafeExternalUrl } from './utils/url';
@@ -14,6 +15,8 @@ import { getSafeExternalUrl } from './utils/url';
 export default function App() {
   const { user, profile, isTeacher, signOut } = useAuth();
   const [classes, setClasses] = useState([]);
+  const [packs, setPacks] = useState([]);
+  const [studentPacks, setStudentPacks] = useState([]);
   const [rules, setRules] = useState([]);
   const [exceptions, setExceptions] = useState([]);
   const [busyIntervals, setBusyIntervals] = useState([]);
@@ -23,6 +26,7 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(true);
   const [currency, setCurrency] = useState('USD');
   const [bookingClass, setBookingClass] = useState(null);
+  const [selectedPack, setSelectedPack] = useState(null);
   const [rescheduleBooking, setRescheduleBooking] = useState(null);
   const [toast, setToast] = useState('');
 
@@ -54,13 +58,19 @@ export default function App() {
         .from('classes')
         .select('*')
         .order('created_at', { ascending: true });
+      let packsQuery = supabase
+        .from('class_packs')
+        .select('*')
+        .order('credits_count', { ascending: true });
 
       if (!isTeacher) {
         classesQuery = classesQuery.eq('is_active', true);
+        packsQuery = packsQuery.eq('is_active', true);
       }
 
-      const [classesRes, rulesRes, exceptionsRes, settingsRes, busyRes] = await Promise.all([
+      const [classesRes, packsRes, rulesRes, exceptionsRes, settingsRes, busyRes] = await Promise.all([
         classesQuery,
+        packsQuery,
         supabase
           .from('availability_rules')
           .select('*')
@@ -80,19 +90,27 @@ export default function App() {
 
       if (classesRes.error) throw classesRes.error;
       setClasses(classesRes.data || []);
+      setPacks(packsRes.data || []);
       setRules(rulesRes.data || []);
       setExceptions(exceptionsRes.data || []);
       if (settingsRes.data) setSettings(settingsRes.data);
       setBusyIntervals(busyRes.data || []);
 
       if (user) {
-        const { data: bookingsData, error: bookingsErr } = await supabase
-          .from('bookings')
-          .select('*, profiles:student_id(full_name, email), class_materials(*)')
-          .order('start_at', { ascending: false });
+        const [bookingsRes, studentPacksRes] = await Promise.all([
+          supabase
+            .from('bookings')
+            .select('*, profiles:student_id(full_name, email), class_materials(*)')
+            .order('start_at', { ascending: false }),
+          supabase
+            .from('student_packs')
+            .select('*, profiles:student_id(full_name, email)')
+            .order('created_at', { ascending: false }),
+        ]);
 
-        if (bookingsErr) throw bookingsErr;
-        setBookings(bookingsData || []);
+        if (bookingsRes.error) throw bookingsRes.error;
+        setBookings(bookingsRes.data || []);
+        setStudentPacks(studentPacksRes.data || []);
 
         if (isTeacher) {
           const { data: studentsData } = await supabase
@@ -106,6 +124,7 @@ export default function App() {
         }
       } else {
         setBookings([]);
+        setStudentPacks([]);
         setStudents([]);
       }
     } catch (err) {
@@ -133,6 +152,9 @@ export default function App() {
     startAt,
     currency: chosenCurrency,
     notes,
+    paymentMethod,
+    proofPath,
+    studentPackId,
     rescheduleBookingId,
   }) => {
     if (rescheduleBookingId) {
@@ -158,6 +180,9 @@ export default function App() {
       p_start_at: startAt,
       p_currency: chosenCurrency,
       p_student_notes: notes,
+      p_payment_method: paymentMethod || 'Transferencia',
+      p_proof_path: proofPath || '',
+      p_student_pack_id: studentPackId || null,
     });
 
     if (error) {
@@ -169,6 +194,43 @@ export default function App() {
     await loadCampusData();
     navigate('/mis-clases');
     showToast('¡Clase reservada! Ya tienes disponible tu enlace en Mis Clases.');
+  };
+
+  const handleConfirmPack = async ({ pack, currency: chosenCurrency, paymentMethod, proofPath }) => {
+    const { error } = await supabase.rpc('request_pack_purchase', {
+      p_pack_id: pack.id,
+      p_currency: chosenCurrency,
+      p_payment_method: paymentMethod,
+      p_proof_path: proofPath || '',
+    });
+
+    if (error) {
+      showToast(error.message || 'No se pudo solicitar el pack.');
+      return;
+    }
+
+    setSelectedPack(null);
+    await loadCampusData();
+    navigate('/mis-clases');
+    showToast('Solicitud de pack enviada. Cuando la profesora apruebe el pago podrás usar tus créditos.');
+  };
+
+  const handleAttachBookingProof = async (bookingId, proofPath) => {
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        proof_path: proofPath,
+        payment_status: 'En revisión',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', bookingId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo adjuntar el comprobante.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Comprobante enviado para revisión.');
   };
 
   const handleOpenReschedule = (booking) => {
@@ -219,6 +281,35 @@ export default function App() {
 
     await loadCampusData();
     showToast(`Estado actualizado a ${status}.`);
+  };
+
+  const handleUpdateBookingPaymentStatus = async (bookingId, paymentStatus) => {
+    const { error } = await supabase
+      .from('bookings')
+      .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
+      .eq('id', bookingId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo actualizar el pago.');
+      return;
+    }
+
+    await loadCampusData();
+    showToast(`Pago marcado como ${paymentStatus}.`);
+  };
+
+  const handleUpdateStudentPackStatus = async (studentPackId, paymentStatus) => {
+    const { error } = await supabase
+      .from('student_packs')
+      .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
+      .eq('id', studentPackId);
+
+    if (error) {
+      showToast(error.message || 'No se pudo actualizar el pack.');
+      return;
+    }
+    await loadCampusData();
+    showToast(`Pack marcado como ${paymentStatus}.`);
   };
 
   const handleUpdateBookingLink = async (bookingId, meetingLink) => {
@@ -329,6 +420,29 @@ export default function App() {
     showToast(isActive ? 'Clase activada en el catálogo.' : 'Clase pausada.');
   };
 
+  const handleAddPack = async (packData) => {
+    const { error } = await supabase.from('class_packs').insert(packData);
+    if (error) {
+      showToast(error.message || 'No se pudo crear el pack.');
+      return;
+    }
+    await loadCampusData();
+    showToast('Nuevo pack publicado.');
+  };
+
+  const handleTogglePackActive = async (packId, isActive) => {
+    const { error } = await supabase
+      .from('class_packs')
+      .update({ is_active: isActive })
+      .eq('id', packId);
+    if (error) {
+      showToast(error.message || 'No se pudo actualizar el pack.');
+      return;
+    }
+    await loadCampusData();
+    showToast(isActive ? 'Pack activado.' : 'Pack pausado.');
+  };
+
   const handleAddRule = async (ruleData) => {
     const { error } = await supabase.from('availability_rules').insert(ruleData);
     if (error) {
@@ -431,6 +545,7 @@ export default function App() {
   };
 
   const publicClasses = classes.filter((c) => c.is_active);
+  const publicPacks = packs.filter((p) => p.is_active);
   const activeBookingsCount = bookings.filter((b) => b.status !== 'Cancelada').length;
   const teacherNameDisplay = settings?.teacher_name || TEACHER_PROFILE.name;
 
@@ -502,6 +617,8 @@ export default function App() {
                 <StudentView
                   mode="catalog"
                   classes={publicClasses}
+                  packs={publicPacks}
+                  studentPacks={studentPacks}
                   rules={rules}
                   exceptions={exceptions}
                   busyIntervals={busyIntervals}
@@ -514,8 +631,10 @@ export default function App() {
                     setRescheduleBooking(null);
                     setBookingClass(cls);
                   }}
+                  onOpenPack={setSelectedPack}
                   onOpenReschedule={handleOpenReschedule}
                   onCancelBooking={handleCancelBooking}
+                  onAttachBookingProof={handleAttachBookingProof}
                   onCopyLink={handleCopyLink}
                 />
               }
@@ -527,6 +646,8 @@ export default function App() {
                   <StudentView
                     mode="my-classes"
                     classes={publicClasses}
+                    packs={publicPacks}
+                    studentPacks={studentPacks}
                     rules={rules}
                     exceptions={exceptions}
                     busyIntervals={busyIntervals}
@@ -539,8 +660,10 @@ export default function App() {
                       setRescheduleBooking(null);
                       setBookingClass(cls);
                     }}
+                    onOpenPack={setSelectedPack}
                     onOpenReschedule={handleOpenReschedule}
                     onCancelBooking={handleCancelBooking}
+                    onAttachBookingProof={handleAttachBookingProof}
                     onCopyLink={handleCopyLink}
                   />
                 </ProtectedRoute>
@@ -552,6 +675,8 @@ export default function App() {
                 <ProtectedRoute requireTeacher>
                   <TeacherPanel
                     classes={classes}
+                    packs={packs}
+                    studentPacks={studentPacks}
                     rules={rules}
                     exceptions={exceptions}
                     settings={settings}
@@ -560,6 +685,9 @@ export default function App() {
                     onAddClass={handleAddClass}
                     onUpdateClass={handleUpdateClass}
                     onToggleClassActive={handleToggleClassActive}
+                    onAddPack={handleAddPack}
+                    onTogglePackActive={handleTogglePackActive}
+                    onUpdateStudentPackStatus={handleUpdateStudentPackStatus}
                     onAddRule={handleAddRule}
                     onToggleRule={handleToggleRule}
                     onDeleteRule={handleDeleteRule}
@@ -569,10 +697,12 @@ export default function App() {
                     onOpenReschedule={handleOpenReschedule}
                     onUpdateBookingLink={handleUpdateBookingLink}
                     onUpdateBookingStatus={handleUpdateBookingStatus}
+                    onUpdateBookingPaymentStatus={handleUpdateBookingPaymentStatus}
                     onUpdateBookingFeedback={handleUpdateBookingFeedback}
                     onAddMaterial={handleAddMaterial}
                     onDeleteMaterial={handleDeleteMaterial}
                     onUpdateStudentProfile={handleUpdateStudentProfile}
+                    onNotify={showToast}
                   />
                 </ProtectedRoute>
               }
@@ -605,6 +735,7 @@ export default function App() {
           exceptions={exceptions}
           busyIntervals={busyIntervals}
           settings={settings}
+          studentPacks={studentPacks}
           rescheduleBooking={rescheduleBooking}
           defaultCurrency={currency}
           onClose={() => {
@@ -612,6 +743,16 @@ export default function App() {
             setRescheduleBooking(null);
           }}
           onConfirm={handleConfirmBooking}
+        />
+      )}
+
+      {selectedPack && (
+        <PackModal
+          pack={selectedPack}
+          settings={settings}
+          defaultCurrency={currency}
+          onClose={() => setSelectedPack(null)}
+          onConfirm={handleConfirmPack}
         />
       )}
 

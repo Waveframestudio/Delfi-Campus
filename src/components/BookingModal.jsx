@@ -1,10 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, CheckCircle2, Clock, Globe, LogIn, RefreshCw, Video, X } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  ExternalLink,
+  Globe,
+  LogIn,
+  RefreshCw,
+  Ticket,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 import { formatPrice } from '../utils/currency';
 import { formatIsoTime, getUserTimeZone } from '../utils/dateTime';
 import { generateAvailableSlots, groupSlotsByLocalDay } from '../utils/scheduleEngine';
+import { uploadPaymentProof } from '../utils/storage';
+import { getSafeExternalUrl } from '../utils/url';
 
 export default function BookingModal({
   classItem,
@@ -12,6 +27,7 @@ export default function BookingModal({
   exceptions,
   busyIntervals,
   settings,
+  studentPacks = [],
   rescheduleBooking = null,
   defaultCurrency = 'USD',
   onClose,
@@ -19,6 +35,14 @@ export default function BookingModal({
 }) {
   const { user, profile } = useAuth();
   const isReschedule = Boolean(rescheduleBooking);
+
+  const usablePacks = useMemo(
+    () =>
+      studentPacks.filter(
+        (p) => p.payment_status === 'Pagada' && Number(p.credits_remaining) > 0
+      ),
+    [studentPacks]
+  );
 
   const availableSlots = useMemo(
     () =>
@@ -37,7 +61,13 @@ export default function BookingModal({
 
   const [selectedStartAt, setSelectedStartAt] = useState(() => availableSlots[0]?.start_at || '');
   const [currency, setCurrency] = useState(rescheduleBooking?.currency || defaultCurrency);
+  const [paymentMethod, setPaymentMethod] = useState(() =>
+    usablePacks.length > 0 ? 'Pack' : 'Transferencia'
+  );
+  const [selectedPackId, setSelectedPackId] = useState(() => usablePacks[0]?.id || '');
+  const [proofFile, setProofFile] = useState(null);
   const [notes, setNotes] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const timeZone = getUserTimeZone();
 
@@ -57,20 +87,33 @@ export default function BookingModal({
   }, [onClose]);
 
   const selectedPrice = currency === 'ARS' ? classItem.price_ars : classItem.price_usd;
+  const mpUrl = getSafeExternalUrl(settings?.mercadopago_link);
+  const ppUrl = getSafeExternalUrl(settings?.paypal_link);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!user || !selectedStartAt) return;
 
+    setErrorMsg('');
     setSubmitting(true);
     try {
+      let proofPath = '';
+      if (!isReschedule && paymentMethod !== 'Pack' && proofFile) {
+        proofPath = await uploadPaymentProof(user.id, proofFile);
+      }
+
       await onConfirm({
         classItem,
         startAt: selectedStartAt,
         currency,
         notes: notes.trim(),
+        paymentMethod,
+        proofPath,
+        studentPackId: paymentMethod === 'Pack' ? selectedPackId : null,
         rescheduleBookingId: rescheduleBooking?.id ?? null,
       });
+    } catch (err) {
+      setErrorMsg(err?.message || 'No se pudo procesar la reserva.');
     } finally {
       setSubmitting(false);
     }
@@ -95,7 +138,7 @@ export default function BookingModal({
             </h2>
             <p className="section-sub">
               {classItem.duration_min} min · {classItem.modality} · {classItem.platform} ·{' '}
-              {formatPrice(selectedPrice, currency)}
+              {paymentMethod === 'Pack' ? '1 crédito de Pack' : formatPrice(selectedPrice, currency)}
             </p>
           </div>
           <button
@@ -111,9 +154,7 @@ export default function BookingModal({
         <form onSubmit={handleSubmit} className="stack">
           <div className="field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <label>
-                1. {isReschedule ? 'Elige el nuevo horario' : 'Elige un horario disponible'}
-              </label>
+              <label>1. {isReschedule ? 'Elige el nuevo horario' : 'Elige un horario disponible'}</label>
               <span style={{ fontSize: '0.76rem', color: 'var(--ink-subtle)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <Globe size={12} /> {timeZone}
               </span>
@@ -125,7 +166,7 @@ export default function BookingModal({
                 <span>No hay horarios disponibles en los próximos días. Vuelve a consultar pronto.</span>
               </div>
             ) : (
-              <div className="stack" style={{ maxHeight: 240, overflowY: 'auto', paddingRight: 4 }}>
+              <div className="stack" style={{ maxHeight: 210, overflowY: 'auto', paddingRight: 4 }}>
                 {dayGroups.map((group) => (
                   <div key={group.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <strong style={{ fontSize: '0.82rem', textTransform: 'capitalize', color: 'var(--ink-muted)' }}>
@@ -158,32 +199,135 @@ export default function BookingModal({
           </div>
 
           {!isReschedule && (
-            <div className="field">
-              <label>2. Moneda de pago</label>
-              <div className="nav-pills" style={{ width: 'fit-content' }}>
-                <button
-                  type="button"
-                  className={`nav-pill ${currency === 'USD' ? 'active' : ''}`}
-                  onClick={() => setCurrency('USD')}
-                >
-                  {formatPrice(classItem.price_usd, 'USD')}
-                </button>
-                <button
-                  type="button"
-                  className={`nav-pill ${currency === 'ARS' ? 'active' : ''}`}
-                  onClick={() => setCurrency('ARS')}
-                >
-                  {formatPrice(classItem.price_ars, 'ARS')}
-                </button>
+            <>
+              <div className="field">
+                <label>2. Método de pago</label>
+                <div className="filter-row">
+                  {usablePacks.length > 0 && (
+                    <button
+                      type="button"
+                      className={`filter-chip ${paymentMethod === 'Pack' ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod('Pack')}
+                    >
+                      <Ticket size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                      Usar Pack
+                    </button>
+                  )}
+                  {['Transferencia', 'MercadoPago', 'PayPal'].map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      className={`filter-chip ${paymentMethod === method ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod(method)}
+                    >
+                      <CreditCard size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+                      {method}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+
+              {paymentMethod === 'Pack' && usablePacks.length > 0 ? (
+                <div className="field">
+                  <label htmlFor="pack-select">Pack activo a utilizar</label>
+                  <select
+                    id="pack-select"
+                    className="select"
+                    value={selectedPackId}
+                    onChange={(e) => setSelectedPackId(e.target.value)}
+                  >
+                    {usablePacks.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.pack_name} ({p.credits_remaining} disponibles)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div className="field">
+                    <label>Moneda</label>
+                    <div className="nav-pills" style={{ width: 'fit-content' }}>
+                      <button
+                        type="button"
+                        className={`nav-pill ${currency === 'USD' ? 'active' : ''}`}
+                        onClick={() => setCurrency('USD')}
+                      >
+                        {formatPrice(classItem.price_usd, 'USD')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`nav-pill ${currency === 'ARS' ? 'active' : ''}`}
+                        onClick={() => setCurrency('ARS')}
+                      >
+                        {formatPrice(classItem.price_ars, 'ARS')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {paymentMethod === 'Transferencia' && (
+                    <div
+                      style={{
+                        background: 'var(--surface-muted)',
+                        padding: 12,
+                        borderRadius: 'var(--radius-sm)',
+                        fontSize: '0.82rem',
+                      }}
+                    >
+                      <strong>Datos para transferir:</strong>
+                      <div>Titular: {settings?.bank_holder || 'Delfina'}</div>
+                      {settings?.bank_alias && <div>Alias: {settings.bank_alias}</div>}
+                      {settings?.bank_cbu && <div>CBU/CVU: {settings.bank_cbu}</div>}
+                      {settings?.bank_name && <div>Banco/Billetera: {settings.bank_name}</div>}
+                    </div>
+                  )}
+
+                  {paymentMethod === 'MercadoPago' && mpUrl && (
+                    <div>
+                      <a href={mpUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+                        Pagar con MercadoPago <ExternalLink size={13} />
+                      </a>
+                    </div>
+                  )}
+
+                  {paymentMethod === 'PayPal' && ppUrl && (
+                    <div>
+                      <a href={ppUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
+                        Pagar con PayPal <ExternalLink size={13} />
+                      </a>
+                    </div>
+                  )}
+
+                  {user && (
+                    <div className="field">
+                      <label>Comprobante de pago (opcional ahora, máx. 5 MB)</label>
+                      <label
+                        htmlFor="booking-proof"
+                        className="btn btn-secondary btn-sm"
+                        style={{ width: 'fit-content', cursor: 'pointer' }}
+                      >
+                        <Upload size={14} />
+                        {proofFile ? proofFile.name : 'Adjuntar comprobante (JPG, PNG, PDF)'}
+                      </label>
+                      <input
+                        id="booking-proof"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        style={{ display: 'none' }}
+                        onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </>
           )}
 
           {!user ? (
             <div className="empty-state" style={{ padding: 18 }}>
               <strong>Inicia sesión para confirmar tu reserva</strong>
               <span style={{ fontSize: '0.85rem' }}>
-                Así tus clases y enlaces quedan guardados de forma privada en tu cuenta.
+                Así tus clases, créditos y enlaces quedan guardados de forma privada en tu cuenta.
               </span>
               <Link to="/login" className="btn btn-primary btn-sm" onClick={onClose}>
                 <LogIn size={15} />
@@ -203,7 +347,7 @@ export default function BookingModal({
                       color: 'var(--ink-muted)',
                     }}
                   >
-                    Reservando como <strong>{profile?.full_name || user.email}</strong> ({user.email})
+                    Reservando como <strong>{profile?.full_name || user.email}</strong>
                   </div>
 
                   <div className="field">
@@ -239,6 +383,8 @@ export default function BookingModal({
               </div>
             </>
           )}
+
+          {errorMsg && <div style={{ color: 'var(--danger)', fontSize: '0.84rem' }}>{errorMsg}</div>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>
