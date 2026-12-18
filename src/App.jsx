@@ -16,6 +16,8 @@ import ClassroomPage from './pages/ClassroomPage';
 import { sendBookingNotification } from './utils/notifications';
 import { getSafeExternalUrl } from './utils/url';
 
+const CURRENT_YEAR = new Date().getFullYear();
+
 export default function App() {
   const { user, profile, isTeacher, isDevPreview, signOut } = useAuth();
   const [classes, setClasses] = useState([]);
@@ -914,13 +916,28 @@ export default function App() {
 
       <footer className="footer">
         <div className="container footer-inner">
-          <span>
-            SpeakFlow · Clases de inglés online con {teacherNameDisplay}
-          </span>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="footer-brand">
+            <strong>SpeakFlow</strong> · Clases de inglés online con {teacherNameDisplay} · © {CURRENT_YEAR}
+          </div>
+
+          <nav className="footer-links" aria-label="Enlaces legales y de navegación">
+            <Link to="/">Programas</Link>
+            <Link to="/mis-clases">Mis Clases</Link>
             <Link to="/terminos">Términos</Link>
             <Link to="/privacidad">Privacidad</Link>
             <Link to="/politica-cancelacion">Cancelaciones</Link>
+          </nav>
+
+          <div className="footer-credit">
+            Desarrollado por{' '}
+            <a
+              href="https://waveframe.com.ar/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="agency-link"
+            >
+              WaveFrame Studio
+            </a>
           </div>
         </div>
       </footer>

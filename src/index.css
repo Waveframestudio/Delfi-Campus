@@ -1007,17 +1007,48 @@ a:focus-visible {
 /* Footer */
 .footer {
   border-top: 1px solid var(--border);
-  padding: 20px 0;
+  background: var(--surface);
+  padding: 24px 0;
   color: var(--ink-subtle);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
 }
 
 .footer-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
+}
+
+.footer-brand {
+  color: var(--ink-muted);
+}
+
+.footer-links {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.footer-links a:hover {
+  color: var(--ink);
+}
+
+.footer-credit {
+  color: var(--ink-muted);
+}
+
+.agency-link {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--ink);
+}
+
+.agency-link:hover {
+  color: var(--primary-ink);
 }
 
 @media (max-width: 820px) {
