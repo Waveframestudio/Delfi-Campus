@@ -736,6 +736,14 @@ export default function App() {
   const publicPacks = packs.filter((p) => p.is_active);
   const activeBookingsCount = bookings.filter((b) => b.status !== 'Cancelada').length;
   const teacherNameDisplay = settings?.teacher_name || TEACHER_PROFILE.name;
+  const displayName = profile?.full_name || user?.email || '';
+  const avatarUrl = user?.user_metadata?.avatar_url || profile?.avatar_url || '';
+  const userInitials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('') || 'U';
 
   return (
     <div className="app-shell">
@@ -748,26 +756,29 @@ export default function App() {
             <span>SpeakFlow</span>
           </Link>
 
-          <nav className="nav-pills" aria-label="Navegación principal">
+          <nav className="topbar-nav" aria-label="Navegación principal">
             <NavLink
               to="/"
               end
-              className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+              className={({ isActive }) => `topbar-link ${isActive ? 'active' : ''}`}
             >
               <BookOpen size={15} />
-              Clases
+              Programas
             </NavLink>
             <NavLink
               to="/mis-clases"
-              className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+              className={({ isActive }) => `topbar-link ${isActive ? 'active' : ''}`}
             >
               <Calendar size={15} />
-              Mis Clases ({activeBookingsCount})
+              Mis Clases
+              {activeBookingsCount > 0 && (
+                <span className="topbar-count">{activeBookingsCount}</span>
+              )}
             </NavLink>
             {isTeacher && (
               <NavLink
                 to="/profesor"
-                className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+                className={({ isActive }) => `topbar-link ${isActive ? 'active' : ''}`}
               >
                 <LayoutDashboard size={15} />
                 Panel Profesora
@@ -777,9 +788,12 @@ export default function App() {
 
           <div className="role-switch">
             {user ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', fontWeight: 600 }}>
-                  {profile?.full_name || user.email}
+              <div className="user-pill">
+                <div className="user-avatar" aria-hidden="true">
+                  {avatarUrl ? <img src={avatarUrl} alt="" /> : userInitials}
+                </div>
+                <span style={{ fontSize: '0.86rem', color: 'var(--ink)', fontWeight: 600 }}>
+                  {displayName}
                 </span>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleSignOut}>
                   <LogOut size={14} />
